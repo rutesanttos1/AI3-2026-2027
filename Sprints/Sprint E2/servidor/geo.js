@@ -1,27 +1,19 @@
-{
-  "id": "/",
-  "name": "Reporta — Ocorrências na via pública",
-  "short_name": "Reporta",
-  "description": "Comunique problemas na via pública, com fotografia e localização, com ou sem ligação.",
-  "lang": "pt-PT",
-  "start_url": "/",
-  "scope": "/",
-  "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#c2410c",
-  "icons": [
-    {
-      "src": "icones/icone-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "icones/icone-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    }
-  ]
+
+// Devolve a distância, em metros, entre duas localizações { lat, lng }
+function distanciaEmMetros(a, b) {
+  const R = 6371000;
+  const rad = (g) => (g * Math.PI) / 180;
+
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+
+  const h =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(rad(a.lat)) *
+    Math.cos(rad(b.lat)) *
+    Math.sin(dLng / 2) ** 2;
+
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)));
 }
+
+module.exports = { distanciaEmMetros };

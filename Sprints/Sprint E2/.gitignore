@@ -1,2 +1,7 @@
 node_modules/
 .env
+
+# Ficheiros locais do servidor Reporta
+servidor/ocorrencias.json
+servidor/.env
+servidor/node_modules/
