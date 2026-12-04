@@ -88,9 +88,10 @@ function dadosPublicos(ocorrencia) {
 // =====================================================
 
 function responderErro(res, estado, codigo, mensagem) {
+  res.set("Cache-Control", "no-store");
+
   return res.status(estado).json({
-    codigo,
-    mensagem
+    erro: mensagem
   });
 }
 
@@ -365,7 +366,26 @@ function executarPOST(req, res, operacao) {
 }
 
 function resultado(estado, resposta, headers = {}) {
-  return { estado, resposta, headers };
+  const cabecalhos = {
+    "Cache-Control": "no-store",
+    ...headers
+  };
+
+  if (estado >= 400) {
+    return {
+      estado,
+      resposta: {
+        erro: resposta?.mensagem || resposta?.erro || "Pedido inválido."
+      },
+      headers: cabecalhos
+    };
+  }
+
+  return {
+    estado,
+    resposta,
+    headers: cabecalhos
+  };
 }
 
 // =====================================================
@@ -880,7 +900,8 @@ app.patch("/v1/admin/ocorrencias/:id", (req, res) => {
     guardarOcorrencias();
   }
 
-  return res.json(dadosPublicos(ocorrencia));
+ res.set("Cache-Control", "no-store");
+return res.json(dadosPublicos(ocorrencia));
 });
 
 // =====================================================
