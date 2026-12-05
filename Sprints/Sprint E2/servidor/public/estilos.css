@@ -1,0 +1,250 @@
+
+/* ==================================================
+   REPORTA - ESTILOS DA APLICAÇÃO
+   ================================================== */
+
+:root {
+  --cor-principal: #c2410c;
+  --cor-principal-escura: #9a3412;
+  --cor-texto: #1f2937;
+  --cor-fundo: #ffffff;
+  --cor-suave: #f3f4f6;
+  --cor-borda: #d1d5db;
+  --cor-sucesso: #15803d;
+  --cor-erro: #b91c1c;
+
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--cor-texto);
+  background: var(--cor-fundo);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* ==================================================
+   ESTRUTURA GERAL
+   ================================================== */
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #fafafa;
+}
+
+.topo {
+  background: var(--cor-principal);
+  color: white;
+  padding: 1rem 1.5rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.topo h1 {
+  margin: 0;
+  font-size: 1.6rem;
+}
+
+.estado-rede {
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+main {
+  flex: 1;
+  width: 100%;
+  max-width: 42rem;
+  margin: 2rem auto;
+  padding: 1.5rem;
+  background: white;
+  border: 1px solid #e5e7eb;
+  border-radius: 0.8rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+/* ==================================================
+   TÍTULOS
+   ================================================== */
+
+h2,
+h3 {
+  color: var(--cor-texto);
+}
+
+h2 {
+  margin-top: 0;
+}
+
+/* ==================================================
+   FORMULÁRIO
+   ================================================== */
+
+form {
+  display: grid;
+  gap: 0.6rem;
+}
+
+label {
+  font-weight: 600;
+  margin-top: 0.6rem;
+}
+
+input,
+select,
+textarea,
+button {
+  width: 100%;
+  font: inherit;
+  padding: 0.75rem;
+  border: 1px solid var(--cor-borda);
+  border-radius: 0.5rem;
+}
+
+textarea {
+  min-height: 110px;
+  resize: vertical;
+}
+
+input[type="file"] {
+  background: var(--cor-suave);
+}
+
+/* ==================================================
+   BOTÕES
+   ================================================== */
+
+button {
+  margin-top: 0.75rem;
+  background: var(--cor-principal);
+  color: white;
+  border: none;
+  cursor: pointer;
+  min-height: 2.75rem;
+  font-weight: 600;
+  transition: background 0.2s;
+}
+
+button:hover {
+  background: var(--cor-principal-escura);
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* ==================================================
+   ACESSIBILIDADE
+   ================================================== */
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
+}
+
+/* ==================================================
+   LOCALIZAÇÃO
+   ================================================== */
+
+.localizacao {
+  margin: 0.5rem 0 0;
+  color: #4b5563;
+}
+
+/* ==================================================
+   MENSAGENS
+   ================================================== */
+
+#mensagem-formulario {
+  padding: 0.8rem;
+  border-radius: 0.5rem;
+  background: var(--cor-suave);
+  margin-top: 1rem;
+}
+
+#mensagem-formulario[data-tipo="sucesso"] {
+  color: var(--cor-sucesso);
+  background: #dcfce7;
+}
+
+#mensagem-formulario[data-tipo="erro"] {
+  color: var(--cor-erro);
+  background: #fee2e2;
+}
+
+/* ==================================================
+   OCORRÊNCIAS SEMELHANTES
+   ================================================== */
+
+#candidatas {
+  margin-top: 1.5rem;
+  padding: 1rem;
+  border: 1px solid var(--cor-borda);
+  border-radius: 0.6rem;
+  background: white;
+}
+
+#candidatas article {
+  padding: 1rem 0;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+#candidatas article:last-child {
+  border-bottom: none;
+}
+
+/* ==================================================
+   LISTAS
+   ================================================== */
+
+.lista {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.lista li {
+  background: var(--cor-suave);
+  border-radius: 0.4rem;
+  padding: 0.8rem;
+  margin-bottom: 0.5rem;
+}
+
+.lista .vazio {
+  color: #6b7280;
+}
+
+/* ==================================================
+   RODAPÉ
+   ================================================== */
+
+.rodape {
+  text-align: center;
+  padding: 1rem;
+  color: #6b7280;
+}
+
+/* ==================================================
+   TELEMÓVEIS
+   ================================================== */
+
+@media (max-width: 600px) {
+  .topo {
+    padding: 1rem;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  main {
+    margin: 1rem auto;
+    padding: 1rem;
+    border-radius: 0;
+  }
+}
