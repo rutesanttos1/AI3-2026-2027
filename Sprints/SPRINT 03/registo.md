@@ -1,0 +1,61 @@
+# Registo — Sprint 03: Reporta (Offline-first e Sincronização)
+
+## 1. Persistência e Serialização no Servidor (Secção 4.2)
+
+**Antes de avançar — Porque é que o `POST /v1/ocorrencias` precisa de serialização quando `procurar -> decidir -> escrever` tem `await` pelo meio?**
+
+Em JavaScript/Node.js, embora o event loop execute numa única thread, cada `await` suspende a função atual e devolve o controlo ao loop. Se dois pedidos `POST /v1/ocorrencias` chegarem quase em simultâneo para o mesmo problema e zona, ambos executam a consulta (`find`) ao MongoDB antes de qualquer um gravar o novo documento. Como nenhum deles vê o registo do outro durante o `await`, ambos decidem criar uma ocorrência nova em vez de o segundo reforçar a primeira. A serialização através de uma fila de promessas encadeadas garante que cada pedido conclui o ciclo `procurar -> decidir -> escrever` antes de o seguinte iniciar a pesquisa.
+
+---
+
+## 2. Cenários de Teste (Secção 4.7)
+
+* **(a) Comunicação offline (modo avião):** Submissão de uma nova ocorrência sem ligação à rede. O pedido foi guardado na store `pendentes` da IndexedDB (`reporta-bd`) com `attempts: 0` e uma `idempotencyKey` única, aparecendo imediatamente na vista «As minhas comunicações» como *Por enviar (0 tentativas)*.
+  > *[Inserir captura: DevTools -> IndexedDB `pendentes` e interface offline]*
+
+* **(b) Restabelecimento da ligação (Background Sync / Plano B):** Ao repor a ligação à rede, o Service Worker disparou o evento `sync` (`sincronizar-reporta`) — e no Firefox o plano B executou imediatamente — enviando a pendente para `POST /v1/ocorrencias`. A pendente foi removida de `pendentes` e registada em `minhas` e `ocorrencias` numa única transação, atualizando a vista para *Criada — n.º ...* sem recarregar a página.
+  > *[Inserir captura: interface atualizada após sincronização]*
+
+* **(c) Deteção e reforço de ocorrência semelhante:** Com rede ativa, ao comunicar um problema idêntico perto de uma ocorrência existente, o pedido `GET /v1/ocorrencias/semelhantes` devolveu a candidata. Ao selecionar **«É esta»**, foi criada uma pendente de `reforco` e sincronizada com `POST /v1/ocorrencias/:id/reforcos`, incrementando o contador de comunicações.
+  > *[Inserir captura: painel de candidatas e reforço confirmado]*
+
+* **(d) Recusa de candidata («É outra»):** Ao selecionar **«É outra»**, o identificador da candidata recusada foi incluído em `recusadas`, criando uma nova ocorrência distinta em vez de fundir com a anterior.
+
+* **(e) Fotografia reduzida e armazenada como `Blob`:** Uma fotografia de câmara (> 2 MB) foi redimensionada em `canvas` e comprimida em JPEG para <= 300 KB, sendo guardada como `Blob` na store `pendentes` (sem strings base64 nem `localStorage`) e enviada com sucesso na sincronização.
+  > *[Inserir captura: registo em `pendentes` mostrando `fotografia: Blob`]*
+
+* **(f) Falha temporária do servidor (`SIMULAR_503=1`):** O servidor devolveu `503 Service Unavailable`. A sincronização interrompeu sem apagar a pendente, incrementou `attempts` e aplicou backoff exponencial com jitter (`tempoDeEspera`), concluindo o envio assim que o servidor voltou a responder `200/201`.
+
+* **(g) Perda de resposta e idempotência (`SIMULAR_PERDA_RESPOSTA=1`):** O servidor criou a ocorrência mas cortou a ligação antes de responder. Na tentativa seguinte, o cliente reenviou o pedido com a mesma `Idempotency-Key`, recebendo `200 OK` com `resultado: "ja-comunicada"` sem duplicar a ocorrência na base de dados.
+
+* **(h) Reforço de ocorrência já resolvida (`410 Gone`):** Após marcar a ocorrência como `resolvida` via `PATCH /v1/admin/ocorrencias/:id`, o reforço pendente recebeu `410 Gone`. O item foi marcado com erro na fila sem bloquear os restantes e a interface apresentou opção para comunicar como nova ocorrência.
+
+* **(i) Atualização de estado pelo município (Pull com cursor):** Após alteração de estado no servidor para `em-resolucao` / `resolvida`, o pull (`GET /v1/ocorrencias/alteracoes?desde=<cursor>`) atualizou a store `ocorrencias` e o `cursor:<cidadao>` numa única transação, refletindo o novo estado na vista «As minhas comunicações».
+
+---
+
+## 3. Tabela de Gatilhos de Sincronização
+
+| Situação | Navegador | Quem dispara a sincronização | Resultado observado |
+| :--- | :--- | :--- | :--- |
+| Submissão com rede ativa | Chrome / Edge | `ServiceWorkerRegistration.sync` (`sincronizar-reporta`) | Envio imediato via SW; pendente passa para `minhas` e `ocorrencias`. |
+| Submissão com rede ativa | Firefox | Plano B na página (`postMessage` / `executarSincronizacao`) | Como `reg.sync` não existe, a página dispara o envio imediatamente. |
+| Regresso da rede após offline | Chrome / Edge | Evento `sync` do navegador + listener `online` | Fila drenada por ordem de `idLocal`; vista atualizada sem reload. |
+| Regresso da rede após offline | Firefox | Listener `online` / `visibilitychange` (Plano B) | Fila drenada pela página; vista atualizada sem reload. |
+| Falha `503` / sem resposta | Chrome / Firefox | Backoff exponencial (`tempoDeEspera(falhas)`) | Pendente mantida com `attempts` atualizado; reenvio após espera com jitter. |
+
+---
+
+## 4. Fusão de Pendente em Ocorrência Existente (Atomicidade IndexedDB)
+
+Quando uma pendente local é aceite pelo servidor como reforço (ou fundida automaticamente numa ocorrência já existente na store `ocorrencias`), a função `confirmarPendente(idLocal, resultado, ocorrencia)` executa **três escritas numa única transação `readwrite`** sobre as object stores `['pendentes', 'minhas', 'ocorrencias']`:
+
+1. `pendentes.delete(idLocal)` — remove o pedido da fila de saída para que nunca volte a ser reenviado;
+2. `minhas.put(...)` — regista o comprovativo local da comunicação do cidadão associado ao `ocorrenciaId`;
+3. `ocorrencias.put(ocorrencia)` — substitui a versão anterior da ocorrência pelo objeto atualizado devolvido pelo servidor (com o novo total de `comunicacoes`, estado e `atualizadaEm`).
+
+Como todas as operações partilham a mesma transação IndexedDB e a `Promise` só resolve no evento `transaction.oncomplete`, ou todas as alterações são persistidas em conjunto ou nenhuma é aplicada em caso de falha/fecho abrupto — evitando tanto o reenvio duplicado de uma pendente já aceite como a perda do registo na vista «As minhas comunicações».
+
+![Cache da interface sem rotas /v1/](capturas/cache-estatica.png)
+![Registo pendente em modo offline](capturas/captura-offline.png)
+![Ocorrência sincronizada com estado aberta](capturas/sincronizada.png)

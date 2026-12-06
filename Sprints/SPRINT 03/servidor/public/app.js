@@ -1,0 +1,362 @@
+'use strict';
+
+let registoSW = null;
+let falhasSincronizacao = 0;
+let temporizadorBackoff = null;
+
+// ======================================================
+// 1. TEMPO DE ESPERA ENTRE TENTATIVAS (BACKOFF + JITTER)
+// ======================================================
+
+function tempoDeEspera(falhas) {
+  const segundos = [1, 2, 4, 8, 16, 32, 60];
+
+  const indice = Math.min(
+    Math.max(falhas, 1),
+    segundos.length
+  ) - 1;
+
+  const base = segundos[indice];
+  const variacao = 0.7 + Math.random() * 0.6;
+
+  return Math.round(base * variacao * 1000);
+}
+
+function limparBackoff() {
+  if (temporizadorBackoff) {
+    clearTimeout(temporizadorBackoff);
+    temporizadorBackoff = null;
+  }
+}
+
+// ======================================================
+// 2. ESTADO DA REDE
+// ======================================================
+
+function mostrarEstadoRede() {
+  const elemento = document.getElementById('estado-rede');
+  if (!elemento) return;
+
+  const online = navigator.onLine;
+  elemento.textContent = online ? 'Com ligação' : 'Sem ligação';
+  elemento.dataset.estado = online ? 'online' : 'offline';
+}
+
+// ======================================================
+// 3. PEDIR SINCRONIZAÇÃO (BACKGROUND SYNC + PLANO B)
+// ======================================================
+
+async function agendarPlanoB() {
+  limparBackoff();
+
+  const cidadao = typeof obterOuCriarCidadao === 'function'
+    ? await obterOuCriarCidadao()
+    : await lerMeta('cidadao');
+
+  if (!cidadao || typeof executarSincronizacao !== 'function') {
+    return false;
+  }
+
+  if (!navigator.onLine) {
+    return false;
+  }
+
+  try {
+    const resumo = await executarSincronizacao(cidadao);
+    falhasSincronizacao = 0;
+
+    document.dispatchEvent(
+      new CustomEvent('reporta:sincronizado', { detail: resumo })
+    );
+    await atualizarMinhasComunicacoes();
+    return true;
+  } catch (erro) {
+    falhasSincronizacao++;
+    const espera = tempoDeEspera(falhasSincronizacao);
+    console.warn(
+      `[app] Falha na sincronização (tentativa ${falhasSincronizacao}). Nova tentativa em ${espera} ms.`,
+      erro
+    );
+
+    temporizadorBackoff = setTimeout(() => {
+      agendarPlanoB();
+    }, espera);
+
+    return false;
+  }
+}
+
+async function pedirSync() {
+  if (!('serviceWorker' in navigator)) {
+    return agendarPlanoB();
+  }
+
+  try {
+    const registo = await navigator.serviceWorker.ready;
+    registoSW = registo;
+
+    if (registo.sync && typeof registo.sync.register === 'function') {
+      await registo.sync.register('sincronizar-reporta');
+      return true;
+    }
+
+    if (registo.active) {
+      registo.active.postMessage({ tipo: 'sincronizar' });
+    }
+
+    return agendarPlanoB();
+  } catch (erro) {
+    console.warn('[app] Background Sync indisponível, a usar plano B:', erro);
+    return agendarPlanoB();
+  }
+}
+
+// ======================================================
+// 4. AS MINHAS COMUNICAÇÕES
+// ======================================================
+
+function formatarEstadoEnviada(minha, ocorrencia) {
+  const resTipo = minha.resultado || minha.resposta?.resultado || '';
+  const oc = minha.resposta?.ocorrencia || ocorrencia || {};
+  const idOc = oc.id || minha.ocorrenciaId || '—';
+  const totalCom = oc.comunicacoes ?? 1;
+
+  if (resTipo === 'criada') {
+    return `Criada — n.º ${idOc}`;
+  }
+
+  if (resTipo === 'reforcada' || resTipo === 'reforçada') {
+    return `Juntada à n.º ${idOc} (${totalCom} comunicações)`;
+  }
+
+  if (resTipo === 'ja-comunicada') {
+    return 'Já tinha comunicado';
+  }
+
+  return resTipo || 'Sincronizada';
+}
+
+async function atualizarMinhasComunicacoes() {
+  const lista = document.getElementById('lista-comunicacoes');
+  if (!lista || typeof abrirBd !== 'function') return;
+
+  try {
+    const db = await abrirBd();
+    const nomes = ['pendentes', 'minhas', 'ocorrencias'];
+    const dados = {};
+
+    await Promise.all(
+      nomes.map(
+        (nome) =>
+          new Promise((resolve, reject) => {
+            if (!db.objectStoreNames.contains(nome)) {
+              dados[nome] = [];
+              resolve();
+              return;
+            }
+
+            const tx = db.transaction(nome, 'readonly');
+            const pedido = tx.objectStore(nome).getAll();
+
+            pedido.onsuccess = () => {
+              dados[nome] = pedido.result || [];
+              resolve();
+            };
+
+            pedido.onerror = () => reject(pedido.error);
+          })
+      )
+    );
+
+    lista.replaceChildren();
+
+    const pendentes = dados.pendentes || [];
+    const minhas = dados.minhas || [];
+    const ocorrencias = dados.ocorrencias || [];
+    const registos = [];
+
+    pendentes.forEach((pendente) => {
+      const tentativas = pendente.attempts ?? 0;
+      const estadoTexto = pendente.error
+        ? `Erro: ${pendente.error}`
+        : `Por enviar (${tentativas} tentativas)`;
+
+      registos.push({
+        ordem: pendente.idLocal || 0,
+        categoria: pendente.dados?.categoria || (pendente.tipo === 'reforco' ? 'Reforço' : 'Comunicação'),
+        descricao: pendente.dados?.descricao || (pendente.tipo === 'reforco' ? `Reforço da ocorrência ${pendente.ocorrenciaId || ''}` : 'Sem descrição'),
+        estado: estadoTexto,
+        estadoServidor: null,
+        resolvida: false,
+        dadosOriginais: pendente.dados
+      });
+    });
+
+    minhas.forEach((minha) => {
+      const ocAtual =
+        ocorrencias.find(
+          (o) => o.id === minha.ocorrenciaId || o.ocorrenciaId === minha.ocorrenciaId
+        ) ||
+        minha.resposta?.ocorrencia ||
+        {};
+
+      const estadoServidor = ocAtual.estado || null;
+
+      registos.push({
+        ordem: minha.idLocal || 0,
+        categoria: ocAtual.categoria || 'Comunicação',
+        descricao: ocAtual.descricao || 'Ocorrência comunicada',
+        estado: formatarEstadoEnviada(minha, ocAtual),
+        estadoServidor,
+        resolvida: estadoServidor === 'resolvida',
+        dadosOriginais: null
+      });
+    });
+
+    if (registos.length === 0) {
+      const vazio = document.createElement('li');
+      vazio.className = 'vazio';
+      vazio.textContent = 'Ainda não existem comunicações para apresentar.';
+      lista.appendChild(vazio);
+      return;
+    }
+
+    registos.sort((a, b) => b.ordem - a.ordem);
+
+    registos.forEach((registo) => {
+      const item = document.createElement('li');
+      item.className = 'item-comunicacao';
+      item.dataset.resolvida = registo.resolvida ? 'true' : 'false';
+
+      const titulo = document.createElement('strong');
+      titulo.textContent = registo.categoria;
+
+      const descricao = document.createElement('p');
+      descricao.textContent = registo.descricao;
+
+      const estado = document.createElement('p');
+      estado.className = 'estado-comunicacao';
+      estado.textContent = `Estado: ${registo.estado}`;
+
+      item.append(titulo, descricao, estado);
+
+      if (registo.estadoServidor) {
+        const estadoOc = document.createElement('p');
+        estadoOc.className = 'estado-ocorrencia';
+        estadoOc.textContent = `Estado da ocorrência: ${registo.estadoServidor}`;
+        item.appendChild(estadoOc);
+      }
+
+      if (registo.resolvida && registo.categoria && registo.descricao) {
+        const btnNova = document.createElement('button');
+        btnNova.type = 'button';
+        btnNova.textContent = 'Comunicar como nova';
+        btnNova.addEventListener('click', async () => {
+          const cidadao = await obterOuCriarCidadao();
+          const ocRef =
+            ocorrencias.find((o) => o.descricao === registo.descricao) ||
+            { localizacao: { lat: 40.661, lng: -7.912, precisao: 10 } };
+
+          await acrescentarPendente(
+            {
+              tipo: 'ocorrencia',
+              dados: {
+                categoria: registo.categoria,
+                descricao: registo.descricao,
+                localizacao: ocRef.localizacao
+              }
+            },
+            cidadao
+          );
+          window.dispatchEvent(new CustomEvent('reporta:pendente-adicionada'));
+          await pedirSync();
+        });
+        item.appendChild(btnNova);
+      }
+
+      lista.appendChild(item);
+    });
+  } catch (erro) {
+    console.error('[app] Erro ao atualizar comunicações:', erro);
+  }
+}
+
+// ======================================================
+// 5. EVENTOS DO SERVICE WORKER, REDE E VISIBILIDADE
+// ======================================================
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', async () => {
+    try {
+      registoSW = await navigator.serviceWorker.register('/sw.js', {
+        scope: '/'
+      });
+
+      if (navigator.onLine) {
+        await pedirSync();
+      }
+    } catch (erro) {
+      console.error('[app] Erro ao registar Service Worker:', erro);
+    }
+  });
+
+  navigator.serviceWorker.addEventListener('message', async (evento) => {
+    if (evento.data?.tipo === 'sincronizacao-concluida') {
+      falhasSincronizacao = 0;
+      limparBackoff();
+
+      document.dispatchEvent(
+        new CustomEvent('reporta:sincronizado', {
+          detail: evento.data.resultado
+        })
+      );
+
+      await atualizarMinhasComunicacoes();
+    } else if (evento.data?.tipo === 'sincronizacao-erro') {
+      falhasSincronizacao++;
+      const espera = tempoDeEspera(falhasSincronizacao);
+      limparBackoff();
+      temporizadorBackoff = setTimeout(() => {
+        agendarPlanoB();
+      }, espera);
+      await atualizarMinhasComunicacoes();
+    }
+  });
+}
+
+window.addEventListener('online', async () => {
+  mostrarEstadoRede();
+  await atualizarMinhasComunicacoes();
+  await pedirSync();
+});
+
+window.addEventListener('offline', async () => {
+  mostrarEstadoRede();
+  await atualizarMinhasComunicacoes();
+});
+
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible') {
+    mostrarEstadoRede();
+    await atualizarMinhasComunicacoes();
+    if (navigator.onLine) {
+      await pedirSync();
+    }
+  }
+});
+
+window.addEventListener('reporta:pendente-adicionada', async () => {
+  await atualizarMinhasComunicacoes();
+});
+
+document.addEventListener('reporta:sincronizado', async () => {
+  await atualizarMinhasComunicacoes();
+});
+
+document.addEventListener('DOMContentLoaded', async () => {
+  mostrarEstadoRede();
+  await atualizarMinhasComunicacoes();
+  if (navigator.onLine) {
+    await pedirSync();
+  }
+});

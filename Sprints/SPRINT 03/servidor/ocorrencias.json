@@ -1,0 +1,273 @@
+[
+  {
+    "id": "20a18aec-2240-4ad3-a19b-7d38dea7f38b",
+    "categoria": "buraco",
+    "descricao": "Buraco grande no meio da estrada",
+    "localizacao": {
+      "precisao": 10,
+      "lng": -7.504,
+      "lat": 40.281
+    },
+    "temFotografia": false,
+    "estado": "resolvida",
+    "comunicacoes": 2,
+    "criadaEm": "2026-11-29T23:52:26.114Z",
+    "atualizadaEm": "2026-11-30T00:19:28.907Z",
+    "versao": 4,
+    "cidadaos": [
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222"
+    ]
+  },
+  {
+    "id": "2451f002-6cfc-4385-9eb2-7e3a93c4e987",
+    "categoria": "semaforo",
+    "descricao": "Semaforo avariado no cruzamento",
+    "localizacao": {
+      "precisao": 10,
+      "lng": -7.503,
+      "lat": 40.282
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-11-30T00:20:07.004Z",
+    "atualizadaEm": "2026-11-30T00:20:07.005Z",
+    "versao": 5,
+    "cidadaos": [
+      "44444444-4444-4444-8444-444444444444"
+    ]
+  },
+  {
+    "id": "46c0b329-bc5e-4f23-90b7-0e55de3258da",
+    "categoria": "iluminacao",
+    "descricao": "Candeeiro apagado para teste de perda de resposta",
+    "localizacao": {
+      "precisao": 10,
+      "lng": -7.53,
+      "lat": 40.31
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-11-30T01:42:45.616Z",
+    "atualizadaEm": "2026-11-30T01:42:45.620Z",
+    "versao": 6,
+    "cidadaos": [
+      "66666666-6666-4666-8666-666666666666"
+    ]
+  },
+  {
+    "id": "9a01fe1b-478c-4f1e-96d1-fe6a83a55742",
+    "categoria": "iluminacao",
+    "descricao": "Candeeiro apagado com fotografia de teste",
+    "localizacao": {
+      "precisao": 10,
+      "lng": -7.54,
+      "lat": 40.32
+    },
+    "temFotografia": true,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-11-30T01:47:07.683Z",
+    "atualizadaEm": "2026-11-30T01:47:07.686Z",
+    "versao": 7,
+    "cidadaos": [
+      "77777777-7777-4777-8777-777777777777"
+    ]
+  },
+  {
+    "id": "6c44eaf1-a160-4ad3-aab6-4bf615ad42ad",
+    "categoria": "semaforo",
+    "descricao": "Semaforo avariado perto do candeeiro",
+    "localizacao": {
+      "lat": 40.32,
+      "lng": -7.54,
+      "precisao": 10
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 2,
+    "criadaEm": "2026-11-30T01:50:14.998Z",
+    "atualizadaEm": "2026-11-30T01:51:45.929Z",
+    "versao": 9,
+    "cidadaos": [
+      "99999999-9999-4999-8999-999999999999",
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    ]
+  },
+  {
+    "id": "437e6cc3-568e-4aa7-b5c0-1dc5666bfd26",
+    "categoria": "buraco",
+    "descricao": "Buraco comunicado pela Ana no teste de concorrencia",
+    "localizacao": {
+      "lat": 40.36,
+      "lng": -7.58,
+      "precisao": 10
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 2,
+    "criadaEm": "2026-11-30T01:53:03.807Z",
+    "atualizadaEm": "2026-11-30T01:53:03.921Z",
+    "versao": 11,
+    "cidadaos": [
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    ]
+  },
+  {
+    "id": "6b3a1b15-a85d-4407-994d-284f3f59e51c",
+    "categoria": "buraco",
+    "descricao": "rua ccccccccn",
+    "localizacao": {
+      "lat": 40.643888,
+      "lng": -7.92052,
+      "precisao": 103
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-11-30T11:37:25.794Z",
+    "atualizadaEm": "2026-11-30T11:37:25.795Z",
+    "versao": 12,
+    "cidadaos": [
+      "69b16eae-50e7-4380-9766-8c5b4120a805"
+    ]
+  },
+  {
+    "id": "ecf1a908-705b-4f11-9521-993c5da19643",
+    "categoria": "buraco",
+    "descricao": "dfthyjuhygter3regt",
+    "localizacao": {
+      "lat": 39.7436,
+      "lng": -8.8061,
+      "precisao": 100000
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 2,
+    "criadaEm": "2026-11-30T13:08:06.871Z",
+    "atualizadaEm": "2026-11-30T14:04:24.611Z",
+    "versao": 16,
+    "cidadaos": [
+      "f64ef428-8198-4d5e-876f-d39013633213",
+      "69b16eae-50e7-4380-9766-8c5b4120a805"
+    ]
+  },
+  {
+    "id": "fc3b98dd-9cd1-4062-9067-60d7b8fa0199",
+    "categoria": "buraco",
+    "descricao": "dfhjkm nbvgtyu",
+    "localizacao": {
+      "lat": 40.644234,
+      "lng": -7.920609,
+      "precisao": 213
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 2,
+    "criadaEm": "2026-11-30T13:08:48.083Z",
+    "atualizadaEm": "2026-11-30T14:02:23.551Z",
+    "versao": 15,
+    "cidadaos": [
+      "f64ef428-8198-4d5e-876f-d39013633213",
+      "69b16eae-50e7-4380-9766-8c5b4120a805"
+    ]
+  },
+  {
+    "id": "bd547bdc-0225-4782-adc6-11176fe989da",
+    "categoria": "buraco",
+    "descricao": "875ewsdfyuolkjgfdsxvb",
+    "localizacao": {
+      "lat": 39.7436,
+      "lng": -8.8061,
+      "precisao": 100000
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-11-30T14:06:10.699Z",
+    "atualizadaEm": "2026-11-30T14:06:10.700Z",
+    "versao": 17,
+    "cidadaos": [
+      "69b16eae-50e7-4380-9766-8c5b4120a805"
+    ]
+  },
+  {
+    "id": "c74e5028-ed0a-4ada-90b7-006c8e326f34",
+    "categoria": "semaforo",
+    "descricao": "FGHJKNFSDGNM NVXDVGNMNCZSDBN CZASVB ZAXSB",
+    "localizacao": {
+      "lat": 40.6438986173868,
+      "lng": -7.9206563860224835,
+      "precisao": 103
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-11-30T14:20:17.823Z",
+    "atualizadaEm": "2026-11-30T14:20:17.823Z",
+    "versao": 18,
+    "cidadaos": [
+      "69b16eae-50e7-4380-9766-8c5b4120a805"
+    ]
+  },
+  {
+    "id": "e4e5207d-edfb-47cc-bd4b-93da5a677a14",
+    "categoria": "buraco",
+    "descricao": "hgvbjbgh hgb vbh",
+    "localizacao": {
+      "lat": 40.641711530381,
+      "lng": -7.925713242885684,
+      "precisao": 116
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-12-06T01:41:02.785Z",
+    "atualizadaEm": "2026-12-06T01:41:02.787Z",
+    "versao": 19,
+    "cidadaos": [
+      "f22f7166-a453-43c3-b5ba-4501b9e4b337"
+    ]
+  },
+  {
+    "id": "39c10aad-ffeb-4499-aec4-e6a69cb2b339",
+    "categoria": "sinalizacao",
+    "descricao": "cvghbjkmnbcv bm",
+    "localizacao": {
+      "lat": 40.641709794085294,
+      "lng": -7.9256476527395705,
+      "precisao": 112
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-12-06T01:41:02.798Z",
+    "atualizadaEm": "2026-12-06T01:41:02.798Z",
+    "versao": 20,
+    "cidadaos": [
+      "f22f7166-a453-43c3-b5ba-4501b9e4b337"
+    ]
+  },
+  {
+    "id": "487191df-063d-473a-a4a8-465024dddd8c",
+    "categoria": "iluminacao",
+    "descricao": "dadbjkandkam",
+    "localizacao": {
+      "lat": 40.64174535501391,
+      "lng": -7.925707833603775,
+      "precisao": 126
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-12-06T01:41:02.805Z",
+    "atualizadaEm": "2026-12-06T01:41:02.805Z",
+    "versao": 21,
+    "cidadaos": [
+      "f22f7166-a453-43c3-b5ba-4501b9e4b337"
+    ]
+  }
+]
