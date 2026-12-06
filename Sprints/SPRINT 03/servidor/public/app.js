@@ -136,6 +136,13 @@ function formatarEstadoEnviada(minha, ocorrencia) {
   return resTipo || 'Sincronizada';
 }
 
+function podeComunicarComoNova(pendente, ocReferencia) {
+  const erroTexto = String(pendente?.error || '').toLowerCase();
+  const erro410 = erroTexto.includes('410') || erroTexto.includes('resolvida');
+  const ocResolvida = ocReferencia?.estado === 'resolvida';
+  return erro410 || ocResolvida;
+}
+
 async function atualizarMinhasComunicacoes() {
   const lista = document.getElementById('lista-comunicacoes');
   if (!lista || typeof abrirBd !== 'function') return;
@@ -177,18 +184,42 @@ async function atualizarMinhasComunicacoes() {
 
     pendentes.forEach((pendente) => {
       const tentativas = pendente.attempts ?? 0;
+      const palavraTentativa = tentativas === 1 ? 'tentativa' : 'tentativas';
       const estadoTexto = pendente.error
         ? `Erro: ${pendente.error}`
-        : `Por enviar (${tentativas} tentativas)`;
+        : `Por enviar (${tentativas} ${palavraTentativa})`;
+
+      const ocAlvo = ocorrencias.find((o) => o.id === pendente.ocorrenciaId) || null;
+      const permitirNova = podeComunicarComoNova(pendente, ocAlvo);
 
       registos.push({
         ordem: pendente.idLocal || 0,
-        categoria: pendente.dados?.categoria || (pendente.tipo === 'reforco' ? 'Reforço' : 'Comunicação'),
-        descricao: pendente.dados?.descricao || (pendente.tipo === 'reforco' ? `Reforço da ocorrência ${pendente.ocorrenciaId || ''}` : 'Sem descrição'),
+        categoria:
+          pendente.dados?.categoria ||
+          ocAlvo?.categoria ||
+          (pendente.tipo === 'reforco' ? 'Reforço' : 'Comunicação'),
+        descricao:
+          pendente.dados?.descricao ||
+          ocAlvo?.descricao ||
+          (pendente.tipo === 'reforco'
+            ? `Reforço da ocorrência ${pendente.ocorrenciaId || ''}`
+            : 'Sem descrição'),
         estado: estadoTexto,
-        estadoServidor: null,
-        resolvida: false,
-        dadosOriginais: pendente.dados
+        estadoServidor: ocAlvo?.estado || null,
+        resolvida: permitirNova,
+        dadosNova: permitirNova
+          ? {
+              categoria: pendente.dados?.categoria || ocAlvo?.categoria || 'outro',
+              descricao:
+                pendente.dados?.descricao ||
+                ocAlvo?.descricao ||
+                'Nova comunicação após ocorrência resolvida.',
+              localizacao:
+                pendente.dados?.localizacao ||
+                ocAlvo?.localizacao || { lat: 40.661, lng: -7.912, precisao: 10 },
+              fotografia: pendente.fotografia || pendente.dados?.fotografia || null
+            }
+          : null
       });
     });
 
@@ -201,6 +232,7 @@ async function atualizarMinhasComunicacoes() {
         {};
 
       const estadoServidor = ocAtual.estado || null;
+      const resolvida = estadoServidor === 'resolvida';
 
       registos.push({
         ordem: minha.idLocal || 0,
@@ -208,8 +240,16 @@ async function atualizarMinhasComunicacoes() {
         descricao: ocAtual.descricao || 'Ocorrência comunicada',
         estado: formatarEstadoEnviada(minha, ocAtual),
         estadoServidor,
-        resolvida: estadoServidor === 'resolvida',
-        dadosOriginais: null
+        resolvida,
+        dadosNova:
+          resolvida && ocAtual.categoria && ocAtual.descricao
+            ? {
+                categoria: ocAtual.categoria,
+                descricao: ocAtual.descricao,
+                localizacao: ocAtual.localizacao || { lat: 40.661, lng: -7.912, precisao: 10 },
+                fotografia: null
+              }
+            : null
       });
     });
 
@@ -247,23 +287,20 @@ async function atualizarMinhasComunicacoes() {
         item.appendChild(estadoOc);
       }
 
-      if (registo.resolvida && registo.categoria && registo.descricao) {
+      if (registo.resolvida && registo.dadosNova) {
         const btnNova = document.createElement('button');
         btnNova.type = 'button';
         btnNova.textContent = 'Comunicar como nova';
         btnNova.addEventListener('click', async () => {
           const cidadao = await obterOuCriarCidadao();
-          const ocRef =
-            ocorrencias.find((o) => o.descricao === registo.descricao) ||
-            { localizacao: { lat: 40.661, lng: -7.912, precisao: 10 } };
-
           await acrescentarPendente(
             {
               tipo: 'ocorrencia',
+              fotografia: registo.dadosNova.fotografia || undefined,
               dados: {
-                categoria: registo.categoria,
-                descricao: registo.descricao,
-                localizacao: ocRef.localizacao
+                categoria: registo.dadosNova.categoria,
+                descricao: registo.dadosNova.descricao,
+                localizacao: registo.dadosNova.localizacao
               }
             },
             cidadao

@@ -514,10 +514,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
       const cidadao = await obterOuCriarCidadao();
 
-      mostrarMensagem('A obter localização...');
-      localizacaoAtual = await obterLocalizacao();
-      await atualizarAvisoPrecisao();
-      atualizarMapa(localizacaoAtual);
+      if (!localizacaoAtual) {
+        mostrarMensagem('A obter localização...');
+        localizacaoAtual = await obterLocalizacao();
+        await atualizarAvisoPrecisao();
+        atualizarMapa(localizacaoAtual);
+      }
 
       let fotografia = null;
       if (ficheiro) {
@@ -531,10 +533,15 @@ document.addEventListener('DOMContentLoaded', () => {
         localizacao: localizacaoAtual
       };
 
-      if (!navigator.onLine) {
-        await guardarComunicacao('ocorrencia', dados, cidadao, fotografia);
+      const concluirSubmissao = () => {
         formularioReporta.reset();
         limparPainelCandidatas();
+        localizacaoAtual = null;
+      };
+
+      if (!navigator.onLine) {
+        await guardarComunicacao('ocorrencia', dados, cidadao, fotografia);
+        concluirSubmissao();
         return;
       }
 
@@ -548,55 +555,55 @@ document.addEventListener('DOMContentLoaded', () => {
       if (candidatosFormulario.length > 0) {
         const recusadasAcumuladas = [];
 
-        mostrarCandidatas(
-          candidatosFormulario,
-          async (escolha, candidata) => {
-            try {
-              if (escolha === 'reforco') {
+        const aoDecidirCandidata = async (escolha, candidata) => {
+          try {
+            if (escolha === 'reforco') {
+              await guardarComunicacao(
+                'reforco',
+                {},
+                cidadao,
+                null,
+                candidata,
+                recusadasAcumuladas
+              );
+              concluirSubmissao();
+            } else {
+              const idRecusado = candidata?.id || candidata?.ocorrenciaId;
+              if (idRecusado && !recusadasAcumuladas.includes(idRecusado)) {
+                recusadasAcumuladas.push(idRecusado);
+              }
+
+              const restantes = candidatosFormulario.filter(
+                (c) => !recusadasAcumuladas.includes(c.id || c.ocorrenciaId)
+              );
+
+              if (restantes.length > 0) {
+                mostrarCandidatas(
+                  restantes,
+                  aoDecidirCandidata,
+                  () => mostrarMensagem('Seleção cancelada.')
+                );
+                mostrarMensagem('Existem mais ocorrências próximas. Confirma se alguma corresponde.');
+              } else {
                 await guardarComunicacao(
-                  'reforco',
-                  {},
+                  'ocorrencia',
+                  dados,
                   cidadao,
+                  fotografia,
                   null,
-                  candidata,
                   recusadasAcumuladas
                 );
-                formularioReporta.reset();
-                limparPainelCandidatas();
-              } else {
-                const idRecusado = candidata?.id || candidata?.ocorrenciaId;
-                if (idRecusado && !recusadasAcumuladas.includes(idRecusado)) {
-                  recusadasAcumuladas.push(idRecusado);
-                }
-
-                const restantes = candidatosFormulario.filter(
-                  (c) => !recusadasAcumuladas.includes(c.id || c.ocorrenciaId)
-                );
-
-                if (restantes.length > 0) {
-                  mostrarCandidatas(
-                    restantes,
-                    arguments.callee,
-                    () => mostrarMensagem('Seleção cancelada.')
-                  );
-                  mostrarMensagem('Existem mais ocorrências próximas. Confirma se alguma corresponde.');
-                } else {
-                  await guardarComunicacao(
-                    'ocorrencia',
-                    dados,
-                    cidadao,
-                    fotografia,
-                    null,
-                    recusadasAcumuladas
-                  );
-                  formularioReporta.reset();
-                  limparPainelCandidatas();
-                }
+                concluirSubmissao();
               }
-            } catch (erro) {
-              mostrarMensagem(erro.message, 'erro');
             }
-          },
+          } catch (erro) {
+            mostrarMensagem(erro.message, 'erro');
+          }
+        };
+
+        mostrarCandidatas(
+          candidatosFormulario,
+          aoDecidirCandidata,
           () => mostrarMensagem('Seleção cancelada.')
         );
 
@@ -605,8 +612,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       await guardarComunicacao('ocorrencia', dados, cidadao, fotografia);
-      formularioReporta.reset();
-      limparPainelCandidatas();
+      concluirSubmissao();
     } catch (erro) {
       mostrarMensagem(erro.message, 'erro');
     }

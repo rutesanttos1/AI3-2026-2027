@@ -223,11 +223,11 @@
       "precisao": 116
     },
     "temFotografia": false,
-    "estado": "aberta",
+    "estado": "resolvida",
     "comunicacoes": 1,
     "criadaEm": "2026-12-06T01:41:02.785Z",
-    "atualizadaEm": "2026-12-06T01:41:02.787Z",
-    "versao": 19,
+    "atualizadaEm": "2026-12-06T02:21:16.524Z",
+    "versao": 22,
     "cidadaos": [
       "f22f7166-a453-43c3-b5ba-4501b9e4b337"
     ]
@@ -266,6 +266,44 @@
     "criadaEm": "2026-12-06T01:41:02.805Z",
     "atualizadaEm": "2026-12-06T01:41:02.805Z",
     "versao": 21,
+    "cidadaos": [
+      "f22f7166-a453-43c3-b5ba-4501b9e4b337"
+    ]
+  },
+  {
+    "id": "91f095cc-ef70-42e9-bf8e-67635cb05b12",
+    "categoria": "buraco",
+    "descricao": "hgvbjbgh hgb vbh",
+    "localizacao": {
+      "lat": 40.641711530381,
+      "lng": -7.925713242885684,
+      "precisao": 116
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-12-06T02:29:46.244Z",
+    "atualizadaEm": "2026-12-06T02:29:46.245Z",
+    "versao": 23,
+    "cidadaos": [
+      "f22f7166-a453-43c3-b5ba-4501b9e4b337"
+    ]
+  },
+  {
+    "id": "2cad3458-57a7-45c2-9ba1-4a437f8deff2",
+    "categoria": "semaforo",
+    "descricao": "testeteste2",
+    "localizacao": {
+      "lat": 40.64174535501391,
+      "lng": -7.925707833603775,
+      "precisao": 126
+    },
+    "temFotografia": false,
+    "estado": "aberta",
+    "comunicacoes": 1,
+    "criadaEm": "2026-12-06T02:33:26.919Z",
+    "atualizadaEm": "2026-12-06T02:33:26.919Z",
+    "versao": 24,
     "cidadaos": [
       "f22f7166-a453-43c3-b5ba-4501b9e4b337"
     ]

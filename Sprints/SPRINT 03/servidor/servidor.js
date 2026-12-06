@@ -606,7 +606,7 @@ app.post('/v1/ocorrencias/:id/reforcos', async (req, res) => {
     }
 
     return {
-      estado: 201,
+      estado: 200,
       resposta: { resultado: 'reforcada', ocorrencia: dadosPublicos(depois) },
       headers: { Location: `/v1/ocorrencias/${depois.id}` }
     };
@@ -711,4 +711,8 @@ async function iniciar() {
   });
 }
 
-iniciar();
+if (require.main === module) {
+  iniciar();
+}
+
+module.exports = { app, procurarSemelhantes };

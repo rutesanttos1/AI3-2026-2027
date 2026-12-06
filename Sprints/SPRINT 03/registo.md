@@ -59,3 +59,17 @@ Como todas as operações partilham a mesma transação IndexedDB e a `Promise` 
 ![Cache da interface sem rotas /v1/](capturas/cache-estatica.png)
 ![Registo pendente em modo offline](capturas/captura-offline.png)
 ![Ocorrência sincronizada com estado aberta](capturas/sincronizada.png)
+![Lista As minhas comunicações após a conclusão do envio, apresentando o estado Criada e o identificador atribuído pelo servidor](capturas/captura-tentativas.png)
+![Registo na Console do navegador com os erros HTTP 503 e os agendamentos de nova tentativa com backoff exponencial (2548 ms e 3623 ms)](capturas/captura-erro.png)
+
+### Cenário — Perda de resposta do servidor (`SIMULAR_PERDA_RESPOSTA=1`) e idempotência
+
+- **Objetivo:** Verificar que, se o servidor cortar a resposta após persistir a ocorrência na base de dados, o reenvio automático com a mesma chave de idempotência recupera o registo original sem criar ocorrências duplicadas.
+- **Procedimento executado:**
+  1. Reinício do servidor com `SIMULAR_PERDA_RESPOSTA="1"` e `SIMULAR_503=""`.
+  2. Submissão de uma nova comunicação na aplicação (`semaforo`, descrição `Testeteste3333`).
+  3. Observação da repetição automática e confirmação do resultado na lista *As minhas comunicações*.
+- **Resultado observado:**
+  - A comunicação ficou registada como `Criada — n.º 538bd622-8e8e-4cbb-b66a-2c8780aebc7e` (`Estado da ocorrência: aberta`), sem duplicação da ocorrência.
+
+![Comunicação semaforo (Testeteste3333) criada sem duplicados após repetição com idempotência](capturas/simular-perda-resposta-criada.png)
