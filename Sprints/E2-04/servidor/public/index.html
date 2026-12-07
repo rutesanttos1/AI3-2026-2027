@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+  <title>Reporta - Comunicação de Ocorrências</title>
+
+  <meta name="description" content="Comunica problemas na via pública através da aplicação Reporta.">
+  <meta name="theme-color" content="#c2410c">
+
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/estilos.css">
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  >
+</head>
+
+<body>
+
+  <header class="topo">
+    <h1>Reporta</h1>
+    <p id="estado-rede" class="estado-rede" role="status">A verificar ligação...</p>
+  </header>
+
+  <main>
+    <section>
+      <h2>Comunicar uma ocorrência</h2>
+
+      <p>
+        Ajuda a melhorar a tua comunidade comunicando problemas
+        encontrados na via pública.
+      </p>
+
+      <form id="formulario" novalidate>
+
+        <label for="categoria">Categoria</label>
+        <select id="categoria" name="categoria" required>
+          <option value="">Seleciona uma categoria</option>
+          <option value="buraco">Buraco na estrada</option>
+          <option value="semaforo">Semáforo avariado</option>
+          <option value="iluminacao">Iluminação pública</option>
+          <option value="sinalizacao">Sinalização danificada</option>
+          <option value="outro">Outro problema</option>
+        </select>
+
+        <label for="descricao">Descrição</label>
+        <textarea
+          id="descricao"
+          name="descricao"
+          minlength="10"
+          maxlength="500"
+          placeholder="Descreve o problema encontrado (10 a 500 caracteres)..."
+          required
+        ></textarea>
+
+        <label for="fotografia">Fotografia (opcional, JPEG até 300 KB)</label>
+        <input
+          type="file"
+          id="fotografia"
+          name="fotografia"
+          accept="image/*"
+          capture="environment"
+        >
+        <p id="estado-fotografia" class="info-campo" role="status"></p>
+
+        <div class="bloco-localizacao">
+          <p id="estado-localizacao" class="localizacao" role="status">
+            A localização será obtida através do GPS do dispositivo.
+          </p>
+          <p id="aviso-precisao" class="aviso-precisao" role="alert" hidden></p>
+          <button type="button" id="btn-localizacao">Obter localização GPS</button>
+          <div id="mapa" class="mapa" aria-label="Mapa para ajustar a localização"></div>
+        </div>
+
+        <p id="mensagem-formulario" class="mensagem-formulario" role="status"></p>
+
+        <button type="submit" id="btn-submeter">Enviar comunicação</button>
+
+      </form>
+
+      <div id="painel-candidatas" class="painel-candidatas" hidden>
+        <h3>Ocorrências semelhantes encontradas</h3>
+        <p class="info-campo">
+          Verifica se o problema corresponde a uma ocorrência já registada nas proximidades:
+        </p>
+        <ul id="lista-candidatas" class="lista-candidatas"></ul>
+        <button type="button" id="btn-cancelar-candidatas">Voltar ao formulário</button>
+      </div>
+    </section>
+
+    <section id="minhas-comunicacoes">
+      <h2>As minhas comunicações</h2>
+
+      <ul id="lista-comunicacoes" class="lista">
+        <li class="vazio">
+          Ainda não existem comunicações para apresentar.
+        </li>
+      </ul>
+    </section>
+
+  </main>
+
+  <footer class="rodape">
+    <p>Reporta — Uma comunidade melhor começa contigo.</p>
+  </footer>
+
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <script src="/bd.js"></script>
+  <script src="/sincronizacao.js"></script>
+  <script src="/formulario.js"></script>
+  <script src="/app.js"></script>
+
+</body>
+</html>
