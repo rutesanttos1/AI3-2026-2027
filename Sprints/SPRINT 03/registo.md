@@ -2,7 +2,7 @@
 
 ## 1. Persistência e Serialização no Servidor (Secção 4.2)
 
-**Antes de avançar — Porque é que o `POST /v1/ocorrencias` precisa de serialização quando `procurar -> decidir -> escrever` tem `await` pelo meio?**
+**Porque é que o `POST /v1/ocorrencias` precisa de serialização quando `procurar -> decidir -> escrever` tem `await` pelo meio?**
 
 Em JavaScript/Node.js, embora o event loop execute numa única thread, cada `await` suspende a função atual e devolve o controlo ao loop. Se dois pedidos `POST /v1/ocorrencias` chegarem quase em simultâneo para o mesmo problema e zona, ambos executam a consulta (`find`) ao MongoDB antes de qualquer um gravar o novo documento. Como nenhum deles vê o registo do outro durante o `await`, ambos decidem criar uma ocorrência nova em vez de o segundo reforçar a primeira. A serialização através de uma fila de promessas encadeadas garante que cada pedido conclui o ciclo `procurar -> decidir -> escrever` antes de o seguinte iniciar a pesquisa.
 
@@ -10,27 +10,33 @@ Em JavaScript/Node.js, embora o event loop execute numa única thread, cada `awa
 
 ## 2. Cenários de Teste (Secção 4.7)
 
-* **(a) Comunicação offline (modo avião):** Submissão de uma nova ocorrência sem ligação à rede. O pedido foi guardado na store `pendentes` da IndexedDB (`reporta-bd`) com `attempts: 0` e uma `idempotencyKey` única, aparecendo imediatamente na vista «As minhas comunicações» como *Por enviar (0 tentativas)*.
-  > *[Inserir captura: DevTools -> IndexedDB `pendentes` e interface offline]*
+* **(a) Comunicação offline (modo avião):** Submissão de uma nova ocorrência sem ligação à rede. O pedido foi guardado na store `pendentes` da IndexedDB (`reporta-bd`) com `attempts: 0` e uma `idempotencyKey` única, aparecendo imediatamente na vista *As minhas comunicações* como **Por enviar (0 tentativas)**.
+  > ![Registo pendente em modo offline](capturas/captura-offline.png)
 
-* **(b) Restabelecimento da ligação (Background Sync / Plano B):** Ao repor a ligação à rede, o Service Worker disparou o evento `sync` (`sincronizar-reporta`) — e no Firefox o plano B executou imediatamente — enviando a pendente para `POST /v1/ocorrencias`. A pendente foi removida de `pendentes` e registada em `minhas` e `ocorrencias` numa única transação, atualizando a vista para *Criada — n.º ...* sem recarregar a página.
-  > *[Inserir captura: interface atualizada após sincronização]*
+* **(b) Restabelecimento da ligação (Background Sync / Plano B):** Ao repor a ligação à rede, o Service Worker disparou o evento `sync` (`sincronizar-reporta`) — e no Firefox o plano B executou imediatamente — enviando a pendente para `POST /v1/ocorrencias`. A pendente foi removida de `pendentes` e registada em `minhas` e `ocorrencias` numa única transação, atualizando a vista para **Criada — n.º ...** sem recarregar a página.
+  > ![Ocorrência sincronizada com estado aberta](capturas/sincronizada.png)
 
 * **(c) Deteção e reforço de ocorrência semelhante:** Com rede ativa, ao comunicar um problema idêntico perto de uma ocorrência existente, o pedido `GET /v1/ocorrencias/semelhantes` devolveu a candidata. Ao selecionar **«É esta»**, foi criada uma pendente de `reforco` e sincronizada com `POST /v1/ocorrencias/:id/reforcos`, incrementando o contador de comunicações.
-  > *[Inserir captura: painel de candidatas e reforço confirmado]*
 
 * **(d) Recusa de candidata («É outra»):** Ao selecionar **«É outra»**, o identificador da candidata recusada foi incluído em `recusadas`, criando uma nova ocorrência distinta em vez de fundir com a anterior.
 
-* **(e) Fotografia reduzida e armazenada como `Blob`:** Uma fotografia de câmara (> 2 MB) foi redimensionada em `canvas` e comprimida em JPEG para <= 300 KB, sendo guardada como `Blob` na store `pendentes` (sem strings base64 nem `localStorage`) e enviada com sucesso na sincronização.
-  > *[Inserir captura: registo em `pendentes` mostrando `fotografia: Blob`]*
+* **(e) Fotografia reduzida e armazenada como `Blob`:** Uma fotografia de câmara (maior do que 2 MB) foi redimensionada em `canvas` e comprimida em JPEG para tamanho menor ou igual a 300 KB, sendo guardada como `Blob` na store `pendentes` (sem strings base64 nem `localStorage`) e enviada com sucesso na sincronização.
 
-* **(f) Falha temporária do servidor (`SIMULAR_503=1`):** O servidor devolveu `503 Service Unavailable`. A sincronização interrompeu sem apagar a pendente, incrementou `attempts` e aplicou backoff exponencial com jitter (`tempoDeEspera`), concluindo o envio assim que o servidor voltou a responder `200/201`.
+* **(f) Falha temporária do servidor (`SIMULAR_503=3`):** O servidor foi iniciado com `SIMULAR_503="3"`. Nas primeiras tentativas recebeu `HTTP 503 (Service Unavailable)` e a sincronização não apagou a pendente, incrementando as tentativas e aplicando backoff exponencial com jitter (por exemplo, `2548 ms` na 2.ª tentativa e `3623 ms` na 3.ª tentativa). Após as 3 falhas simuladas, a 4.ª tentativa concluiu o envio e a ocorrência ficou marcada como **Criada — n.º 07aa0ae7-88d8-4acc-b1fb-6da575144801** (`Estado da ocorrência: aberta`).
+  > ![Registo na Console do navegador com os erros HTTP 503 e os agendamentos de nova tentativa com backoff exponencial](capturas/captura-erro.png)
+  > ![Lista As minhas comunicações após a conclusão do envio com backoff exponencial](capturas/captura-tentativas.png)
 
-* **(g) Perda de resposta e idempotência (`SIMULAR_PERDA_RESPOSTA=1`):** O servidor criou a ocorrência mas cortou a ligação antes de responder. Na tentativa seguinte, o cliente reenviou o pedido com a mesma `Idempotency-Key`, recebendo `200 OK` com `resultado: "ja-comunicada"` sem duplicar a ocorrência na base de dados.
+* **(g) Perda de resposta e idempotência (`SIMULAR_PERDA_RESPOSTA=1`):** O servidor foi reiniciado com `SIMULAR_PERDA_RESPOSTA="1"` e `SIMULAR_503=""`. Na submissão da comunicação (`semaforo`, descrição `Testeteste3333`), a repetição automática com a mesma `Idempotency-Key` recuperou a ocorrência criada sem duplicados, ficando registada como **Criada — n.º 538bd622-8e8e-4cbb-b66a-2c8780aebc7e** (`Estado da ocorrência: aberta`).
+  > ![Comunicação semaforo (Testeteste3333) criada sem duplicados após repetição com idempotência](capturas/simular-perda-resposta-criada.png)
 
-* **(h) Reforço de ocorrência já resolvida (`410 Gone`):** Após marcar a ocorrência como `resolvida` via `PATCH /v1/admin/ocorrencias/:id`, o reforço pendente recebeu `410 Gone`. O item foi marcado com erro na fila sem bloquear os restantes e a interface apresentou opção para comunicar como nova ocorrência.
+* **(h) Reforço de ocorrência já resolvida (`410 Gone`):** Após marcar a ocorrência como `resolvida` via `PATCH /v1/admin/ocorrencias/:id`, o reforço pendente recebeu `410 Gone`. O item foi marcado com erro na fila sem bloquear os restantes e a interface apresentou a opção **«Comunicar como nova»** para criar uma nova comunicação independente.
 
-* **(i) Atualização de estado pelo município (Pull com cursor):** Após alteração de estado no servidor para `em-resolucao` / `resolvida`, o pull (`GET /v1/ocorrencias/alteracoes?desde=<cursor>`) atualizou a store `ocorrencias` e o `cursor:<cidadao>` numa única transação, refletindo o novo estado na vista «As minhas comunicações».
+* **(i) Atualização de estado pelo município (Pull com cursor):** Após alteração de estado no servidor para `em-resolucao` / `resolvida`, o pull (`GET /v1/ocorrencias/alteracoes?desde=<cursor>`) e os gatilhos na vista (como `visibilitychange`) atualizaram o estado na interface sem recarregar a página.
+
+### Cache estática sem respostas `/v1/`
+
+* A cache estática da aplicação guarda apenas os recursos estáticos necessários ao funcionamento offline, sem armazenar respostas dinâmicas da API `/v1/`.
+  > ![Cache da interface sem rotas /v1/](capturas/cache-estatica.png)
 
 ---
 
@@ -54,22 +60,16 @@ Quando uma pendente local é aceite pelo servidor como reforço (ou fundida auto
 2. `minhas.put(...)` — regista o comprovativo local da comunicação do cidadão associado ao `ocorrenciaId`;
 3. `ocorrencias.put(ocorrencia)` — substitui a versão anterior da ocorrência pelo objeto atualizado devolvido pelo servidor (com o novo total de `comunicacoes`, estado e `atualizadaEm`).
 
-Como todas as operações partilham a mesma transação IndexedDB e a `Promise` só resolve no evento `transaction.oncomplete`, ou todas as alterações são persistidas em conjunto ou nenhuma é aplicada em caso de falha/fecho abrupto — evitando tanto o reenvio duplicado de uma pendente já aceite como a perda do registo na vista «As minhas comunicações».
+Como todas as operações partilham a mesma transação IndexedDB e a `Promise` só resolve no evento `transaction.oncomplete`, ou todas as alterações são persistidas em conjunto ou nenhuma é aplicada em caso de falha/fecho abrupto — evitando tanto o reenvio duplicado de uma pendente já aceite como a perda do registo na vista *As minhas comunicações*.
 
-![Cache da interface sem rotas /v1/](capturas/cache-estatica.png)
-![Registo pendente em modo offline](capturas/captura-offline.png)
-![Ocorrência sincronizada com estado aberta](capturas/sincronizada.png)
-![Lista As minhas comunicações após a conclusão do envio, apresentando o estado Criada e o identificador atribuído pelo servidor](capturas/captura-tentativas.png)
-![Registo na Console do navegador com os erros HTTP 503 e os agendamentos de nova tentativa com backoff exponencial (2548 ms e 3623 ms)](capturas/captura-erro.png)
+---
 
-### Cenário — Perda de resposta do servidor (`SIMULAR_PERDA_RESPOSTA=1`) e idempotência
+## 5. Validação de Concorrência e Persistência da Idempotência (MongoDB)
 
-- **Objetivo:** Verificar que, se o servidor cortar a resposta após persistir a ocorrência na base de dados, o reenvio automático com a mesma chave de idempotência recupera o registo original sem criar ocorrências duplicadas.
-- **Procedimento executado:**
-  1. Reinício do servidor com `SIMULAR_PERDA_RESPOSTA="1"` e `SIMULAR_503=""`.
-  2. Submissão de uma nova comunicação na aplicação (`semaforo`, descrição `Testeteste3333`).
-  3. Observação da repetição automática e confirmação do resultado na lista *As minhas comunicações*.
-- **Resultado observado:**
-  - A comunicação ficou registada como `Criada — n.º 538bd622-8e8e-4cbb-b66a-2c8780aebc7e` (`Estado da ocorrência: aberta`), sem duplicação da ocorrência.
+1. **Pedidos simultâneos por cidadãos distintos (`POST /v1/ocorrencias`):**
+   - Foram enviados dois pedidos concorrentes na mesma categoria (`buraco`) e localização (`lat: 38.7223, lng: -9.1393`, `precisao: 10`) com cabeçalhos `X-Cidadao` e `Idempotency-Key` distintos.
+   - **Resultado:** A serialização por categoria garantiu a criação de apenas uma ocorrência (`id: ddd706f5-2b14-4b42-8a33-24bf77724d9c`, `resultado: "criada"`), enquanto o segundo pedido foi convertido em reforço (`resultado: "reforcada"`, `comunicacoes: 2`, `versao: 6`), sem duplicação.
 
-![Comunicação semaforo (Testeteste3333) criada sem duplicados após repetição com idempotência](capturas/simular-perda-resposta-criada.png)
+2. **Idempotência após reinício do servidor:**
+   - Após reiniciar o processo Node.js (`npm start`), repetiu-se o primeiro pedido com os mesmos `X-Cidadao` e `Idempotency-Key`.
+   - **Resultado:** O servidor recuperou o registo persistido no MongoDB (com índice TTL de 24 h) e devolveu `HTTP/1.1 201 Created` com `Idempotent-Replayed: true` e o corpo original (`comunicacoes: 1`, `versao: 5`), sem reexecutar a escrita.
