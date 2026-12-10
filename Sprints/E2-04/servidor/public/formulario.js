@@ -512,7 +512,8 @@ document.addEventListener('DOMContentLoaded', () => {
         throw new Error('A descrição deve ter entre 10 e 500 caracteres.');
       }
 
-      const cidadao = await obterOuCriarCidadao();
+      // Identidade da última sessão conhecida (conta) ou UUID anónimo, mesmo sem rede.
+      const cidadao = await obterIdentidadeAtual();
 
       if (!localizacaoAtual) {
         mostrarMensagem('A obter localização...');

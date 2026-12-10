@@ -1,5 +1,8 @@
 'use strict';
 
+const FORNECEDOR_OAUTH = 'github';
+const NOME_FORNECEDOR = 'GitHub';
+
 let registoSW = null;
 let falhasSincronizacao = 0;
 let temporizadorBackoff = null;
@@ -49,11 +52,7 @@ function mostrarEstadoRede() {
 async function agendarPlanoB() {
   limparBackoff();
 
-  const cidadao = typeof obterOuCriarCidadao === 'function'
-    ? await obterOuCriarCidadao()
-    : await lerMeta('cidadao');
-
-  if (!cidadao || typeof executarSincronizacao !== 'function') {
+  if (typeof executarSincronizacao !== 'function') {
     return false;
   }
 
@@ -62,8 +61,12 @@ async function agendarPlanoB() {
   }
 
   try {
-    const resumo = await executarSincronizacao(cidadao);
+    const resumo = await executarSincronizacao();
     falhasSincronizacao = 0;
+
+    if (resumo.sessaoExpirada) {
+      await mostrarSessao({ expirada: true });
+    }
 
     document.dispatchEvent(
       new CustomEvent('reporta:sincronizado', { detail: resumo })
@@ -108,6 +111,97 @@ async function pedirSync() {
   } catch (erro) {
     console.warn('[app] Background Sync indisponível, a usar plano B:', erro);
     return agendarPlanoB();
+  }
+}
+
+// ======================================================
+// 3.1 SESSÃO (ETAPA 4.6)
+// ======================================================
+
+function mostrarMensagemEntrada(texto) {
+  const elemento = document.getElementById('mensagem-entrada');
+  if (elemento) elemento.textContent = texto || '';
+}
+
+// Desenha «Entrar com GitHub» ou o nome do cidadão e «Sair».
+async function mostrarSessao({ expirada = false } = {}) {
+  const sessao = await lerSessaoGuardada();
+  const btnEntrar = document.getElementById('btn-entrar');
+  const nome = document.getElementById('sessao-nome');
+  const btnSair = document.getElementById('btn-sair');
+  const aviso = document.getElementById('aviso-sessao');
+
+  if (btnEntrar) {
+    btnEntrar.href = `/v1/auth/${FORNECEDOR_OAUTH}/inicio`;
+    btnEntrar.textContent = `Entrar com ${NOME_FORNECEDOR}`;
+    btnEntrar.hidden = sessao.autenticado;
+  }
+  if (nome) {
+    nome.hidden = !sessao.autenticado;
+    nome.textContent = sessao.autenticado ? `Sessão iniciada: ${sessao.nome}` : '';
+  }
+  if (btnSair) {
+    btnSair.hidden = !sessao.autenticado;
+  }
+  if (aviso) {
+    aviso.hidden = !expirada || sessao.autenticado;
+  }
+}
+
+// Consulta GET /v1/sessao (com rede) e guarda a última sessão conhecida em meta.
+async function atualizarSessao() {
+  if (navigator.onLine) {
+    try {
+      await guardarSessao(await consultarSessao());
+    } catch (erro) {
+      console.warn('[app] Não foi possível consultar a sessão:', erro);
+    }
+  }
+  await mostrarSessao();
+}
+
+async function sair() {
+  try {
+    await fetch('/v1/sessao', { method: 'DELETE', credentials: 'same-origin' });
+  } catch (erro) {
+    console.warn('[app] Falha ao terminar a sessão no servidor:', erro);
+  }
+  // Sair não apaga pendentes nem o histórico local.
+  await guardarSessao({ autenticado: false });
+  await mostrarSessao();
+  mostrarMensagemEntrada('Sessão terminada. As comunicações guardadas no dispositivo mantêm-se.');
+}
+
+// Trata o regresso do fornecedor (/?entrada=ok|recusada|falhou).
+async function tratarRegressoEntrada() {
+  const parametros = new URLSearchParams(location.search);
+  const entrada = parametros.get('entrada');
+  if (!entrada) return;
+
+  history.replaceState(null, '', location.pathname);
+
+  if (entrada === 'ok') {
+    await atualizarSessao();
+    mostrarMensagemEntrada('');
+    await pedirSync(); // envia as pendentes que esperavam pela nova entrada
+  } else if (entrada === 'recusada') {
+    mostrarMensagemEntrada('A entrada foi cancelada. Podes continuar a comunicar sem conta.');
+  } else {
+    mostrarMensagemEntrada('Não foi possível entrar. Tenta de novo mais tarde.');
+  }
+}
+
+async function pedirArmazenamentoPersistente() {
+  if (!navigator.storage || typeof navigator.storage.persist !== 'function') {
+    console.info('[app] navigator.storage.persist() não disponível.');
+    return;
+  }
+  try {
+    const jaPersistente = await navigator.storage.persisted();
+    const concedido = jaPersistente || (await navigator.storage.persist());
+    console.info(`[app] Armazenamento persistente: ${concedido ? 'concedido' : 'recusado'}`);
+  } catch (erro) {
+    console.warn('[app] Erro ao pedir armazenamento persistente:', erro);
   }
 }
 
@@ -292,7 +386,7 @@ async function atualizarMinhasComunicacoes() {
         btnNova.type = 'button';
         btnNova.textContent = 'Comunicar como nova';
         btnNova.addEventListener('click', async () => {
-          const cidadao = await obterOuCriarCidadao();
+          const cidadao = await obterIdentidadeAtual();
           await acrescentarPendente(
             {
               tipo: 'ocorrencia',
@@ -338,7 +432,10 @@ if ('serviceWorker' in navigator) {
   });
 
   navigator.serviceWorker.addEventListener('message', async (evento) => {
-    if (evento.data?.tipo === 'sincronizacao-concluida') {
+    if (evento.data?.tipo === 'sessao-expirada') {
+      await mostrarSessao({ expirada: true });
+      await atualizarMinhasComunicacoes();
+    } else if (evento.data?.tipo === 'sincronizacao-concluida') {
       falhasSincronizacao = 0;
       limparBackoff();
 
@@ -392,6 +489,16 @@ document.addEventListener('reporta:sincronizado', async () => {
 
 document.addEventListener('DOMContentLoaded', async () => {
   mostrarEstadoRede();
+  pedirArmazenamentoPersistente();
+
+  document.getElementById('btn-sair')?.addEventListener('click', sair);
+
+  if (new URLSearchParams(location.search).has('entrada')) {
+    await tratarRegressoEntrada();
+  } else {
+    await atualizarSessao();
+  }
+
   await atualizarMinhasComunicacoes();
   if (navigator.onLine) {
     await pedirSync();

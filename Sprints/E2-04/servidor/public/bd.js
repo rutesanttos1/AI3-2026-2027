@@ -127,6 +127,67 @@ async function obterOuCriarCidadao() {
   return novoId;
 }
 
+// ======================================================
+// 2.1 IDENTIDADE: ANÓNIMA (UUID) OU CONTA (ETAPA 4.6)
+// ======================================================
+//
+// Cada pendente guarda em `cidadao` a identidade com que foi criada:
+//   - anónima: o UUID do dispositivo (enviado em X-Cidadao, sem cookies);
+//   - conta:   'conta:<fornecedor>:<nome>' (enviada com o cookie de sessão).
+// GET /v1/sessao não devolve o identificador da conta, por isso a chave local
+// usa o fornecedor e o nome; serve só para separar filas e cursores no dispositivo.
+// O identificador real da conta é sempre decidido pelo servidor a partir do cookie.
+
+const PREFIXO_CONTA = 'conta:';
+
+function chaveConta(sessao) {
+  return `${PREFIXO_CONTA}${sessao.fornecedor}:${sessao.nome}`;
+}
+
+function eIdentidadeConta(identidade) {
+  return typeof identidade === 'string' && identidade.startsWith(PREFIXO_CONTA);
+}
+
+async function lerSessaoGuardada() {
+  const sessao = await lerMeta('sessao');
+  return sessao && sessao.autenticado ? sessao : { autenticado: false };
+}
+
+async function guardarSessao(sessao) {
+  const valor = sessao && sessao.autenticado
+    ? { autenticado: true, fornecedor: sessao.fornecedor, nome: sessao.nome }
+    : { autenticado: false };
+  await guardarMeta('sessao', valor);
+  return valor;
+}
+
+// Identidade com que se criam novas pendentes: a da última sessão conhecida,
+// mesmo sem rede; sem sessão, o UUID anónimo do dispositivo.
+async function obterIdentidadeAtual() {
+  const sessao = await lerSessaoGuardada();
+  if (sessao.autenticado) {
+    return chaveConta(sessao);
+  }
+  return obterOuCriarCidadao();
+}
+
+async function lerIdentidadesComPendentes() {
+  const bd = await abrirBd();
+
+  return new Promise((resolve, reject) => {
+    const transacao = bd.transaction('pendentes', 'readonly');
+    const valores = transacao.objectStore('pendentes').getAll();
+
+    valores.onsuccess = () => {
+      const identidades = new Set((valores.result || []).map((p) => p.cidadao).filter(Boolean));
+      resolve([...identidades]);
+    };
+
+    valores.onerror = () => reject(valores.error);
+    transacao.onabort = () => reject(transacao.error);
+  });
+}
+
 async function guardarCategorias(categorias) {
   await guardarMeta('categorias', Array.isArray(categorias) ? categorias : []);
 }
@@ -382,6 +443,12 @@ const ReportaBD = {
   guardarMeta,
   gerarChave,
   obterOuCriarCidadao,
+  chaveConta,
+  eIdentidadeConta,
+  lerSessaoGuardada,
+  guardarSessao,
+  obterIdentidadeAtual,
+  lerIdentidadesComPendentes,
   guardarCategorias,
   lerCategorias,
   lerCursor,

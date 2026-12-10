@@ -23,7 +23,19 @@
   <header class="topo">
     <h1>Reporta</h1>
     <p id="estado-rede" class="estado-rede" role="status">A verificar ligação...</p>
+
+    <div id="sessao" class="sessao">
+      <a id="btn-entrar" href="/v1/auth/github/inicio" hidden>Entrar com GitHub</a>
+      <p id="sessao-nome" role="status" hidden></p>
+      <button type="button" id="btn-sair" hidden>Sair</button>
+    </div>
   </header>
+
+  <p id="aviso-sessao" class="aviso-sessao" role="alert" hidden>
+    A sessão terminou e há comunicações da conta por enviar. Ficam guardadas no dispositivo.
+    <a href="/v1/auth/github/inicio">Entrar de novo</a>
+  </p>
+  <p id="mensagem-entrada" class="aviso-sessao mensagem-entrada" role="status"></p>
 
   <main>
     <section>

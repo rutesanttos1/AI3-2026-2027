@@ -2,7 +2,7 @@
 
 importScripts('/bd.js', '/sincronizacao.js');
 
-const CACHE_INTERFACE = 'interface-v1';
+const CACHE_INTERFACE = 'interface-v2';
 
 const FICHEIROS_CACHE = [
   '/',
@@ -86,9 +86,9 @@ self.addEventListener('fetch', (evento) => {
     return;
   }
 
-  // Interface: cache-first
+  // Interface: cache-first (a navegação para /?entrada=ok usa a página em cache)
   evento.respondWith(
-    caches.match(pedido)
+    caches.match(pedido, { ignoreSearch: pedido.mode === 'navigate' })
       .then((resposta) => resposta || fetch(pedido))
   );
 });
@@ -114,19 +114,15 @@ async function correrSincronizacaoSegura() {
   }
 
   sincronizacaoSwEmCurso = (async () => {
-    const cidadao = await obterOuCriarCidadao();
-    if (!cidadao) {
-      return {
-        tipo: 'sincronizado',
-        criadas: 0,
-        reforcadas: 0,
-        recusadas: 0,
-        recebidas: 0,
-        porEnviar: 0
-      };
+    // Sincroniza a identidade anónima e, se houver sessão, a conta.
+    const resumo = await executarSincronizacao();
+
+    // Com 401 (ou pendentes de uma conta sem sessão), o SW pára sem erro e
+    // sem apagar pendentes, e avisa as páginas abertas.
+    if (resumo.sessaoExpirada) {
+      await notificarClientes({ tipo: 'sessao-expirada' });
     }
 
-    const resumo = await executarSincronizacao(cidadao);
     await notificarClientes({
       tipo: 'sincronizacao-concluida',
       resultado: resumo

@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const mongoose = require('mongoose');
 
 const { distanciaEmMetros } = require('./geo');
+const auth = require('./auth');
 
 const app = express();
 const PORTO = Number(process.env.PORTO || 3000);
@@ -147,7 +148,22 @@ function uuidValido(valor) {
   );
 }
 
+// Ordem de identificação (etapa 4.6):
+//   sessão válida -> conta (<fornecedor>:<id>)
+//   sem cookie de sessão -> X-Cidadao (UUID do dispositivo)
+//   sessão inválida ou expirada -> 401
+// O identificador devolvido é o que se guarda em Ocorrencia.cidadaos e em
+// ChaveIdempotencia.cidadao, pelo que reforços e chaves passam a contar por conta.
 function obterCidadao(req, res) {
+  const sessao = auth.lerSessao(req);
+  if (sessao.estado === 'valida') {
+    return sessao.conta;
+  }
+  if (sessao.estado === 'invalida') {
+    responderErro(res, 401, 'A sessão é inválida ou expirou. É necessário entrar de novo.');
+    return null;
+  }
+
   const cidadao = req.get('X-Cidadao');
   if (!uuidValido(cidadao)) {
     responderErro(res, 401, 'Identificação do cidadão inválida ou em falta.');
@@ -346,6 +362,9 @@ async function executarPOST(req, res, operacao) {
 // =====================================================
 // 7. ROTAS /v1
 // =====================================================
+
+// Autenticação OAuth 2.0 com PKCE e sessão (etapa 4.6)
+app.use('/v1', auth.router);
 
 app.get('/v1/categorias', (_req, res) => {
   res.set('Cache-Control', 'no-store');
@@ -704,6 +723,10 @@ async function iniciar() {
   } catch (err) {
     console.error('Erro ao ligar ao MongoDB:', err.message);
     process.exit(1);
+  }
+
+  if (!auth.autenticacaoConfigurada()) {
+    console.warn('Aviso: OAuth não configurado (OAUTH_* e SESSAO_SEGREDO); só a identificação anónima funciona.');
   }
 
   app.listen(PORTO, () => {

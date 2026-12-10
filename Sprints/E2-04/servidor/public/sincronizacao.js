@@ -27,10 +27,40 @@ async function fotografiaParaDataURL(fotografia) {
 }
 
 // ======================================================
-// 2. ENVIAR PENDENTE
+// 2. PEDIDOS COM A IDENTIDADE CERTA (ANÓNIMA OU CONTA)
+// ======================================================
+//
+// Regra (etapa 4.6): cada pendente é enviada com a identidade com que foi criada.
+//   - anónima: cabeçalho X-Cidadao e credentials: 'omit' (o cookie de sessão
+//     não vai, para o servidor não a atribuir à conta);
+//   - conta: credentials: 'same-origin' (vai o cookie de sessão) e sem X-Cidadao.
+
+function opcoesIdentidade(identidade, cabecalhos = {}) {
+  if (eIdentidadeConta(identidade)) {
+    return { headers: cabecalhos, credentials: 'same-origin' };
+  }
+  return {
+    headers: { ...cabecalhos, 'X-Cidadao': identidade },
+    credentials: 'omit'
+  };
+}
+
+async function consultarSessao() {
+  const resposta = await fetch(`${API_REPORTA}/sessao`, {
+    credentials: 'same-origin',
+    cache: 'no-store'
+  });
+  if (!resposta.ok) {
+    throw new Error(`Erro ao consultar a sessão: HTTP ${resposta.status}`);
+  }
+  return resposta.json();
+}
+
+// ======================================================
+// 3. ENVIAR PENDENTE
 // ======================================================
 
-async function enviarPendente(pendente, cidadao) {
+async function enviarPendente(pendente, identidade) {
   const dados = { ...(pendente.dados || {}) };
 
   const fotografia =
@@ -53,16 +83,15 @@ async function enviarPendente(pendente, cidadao) {
 
   const tipo = tipoOriginal
     .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[̀-ͯ]/g, '')
     .toLowerCase();
 
   const chaveIdempotencia = pendente.idempotencyKey || pendente.chave;
 
-  const cabecalhos = {
+  const opcoes = opcoesIdentidade(identidade, {
     'Content-Type': 'application/json',
-    'X-Cidadao': cidadao,
     'Idempotency-Key': chaveIdempotencia
-  };
+  });
 
   if (tipo === 'reforco') {
     const id = pendente.ocorrenciaId || dados.ocorrenciaId;
@@ -76,7 +105,7 @@ async function enviarPendente(pendente, cidadao) {
 
     return fetch(`${API_REPORTA}/ocorrencias/${encodeURIComponent(id)}/reforcos`, {
       method: 'POST',
-      headers: cabecalhos,
+      ...opcoes,
       body: JSON.stringify(dados)
     });
   }
@@ -85,28 +114,31 @@ async function enviarPendente(pendente, cidadao) {
 
   return fetch(`${API_REPORTA}/ocorrencias`, {
     method: 'POST',
-    headers: cabecalhos,
+    ...opcoes,
     body: JSON.stringify(dados)
   });
 }
 
 // ======================================================
-// 3. OBTER ALTERAÇÕES DO SERVIDOR (PULL COM CURSOR)
+// 4. OBTER ALTERAÇÕES DO SERVIDOR (PULL COM CURSOR)
 // ======================================================
+//
+// Um cursor por identidade: cursor:<uuid> para a anónima e
+// cursor:conta:<fornecedor>:<nome> para a conta.
 
-async function obterAlteracoes(cidadao) {
-  const cursor = typeof lerCursor === 'function'
-    ? await lerCursor(cidadao)
-    : Number((await lerMeta(`cursor:${cidadao}`)) || 0);
+async function obterAlteracoes(identidade) {
+  const cursor = await lerCursor(identidade);
 
   const resposta = await fetch(
     `${API_REPORTA}/ocorrencias/alteracoes?desde=${encodeURIComponent(cursor)}`,
-    {
-      headers: {
-        'X-Cidadao': cidadao
-      }
-    }
+    opcoesIdentidade(identidade)
   );
+
+  if (resposta.status === 401) {
+    const erro = new Error('Sessão expirada');
+    erro.sessaoExpirada = true;
+    throw erro;
+  }
 
   if (!resposta.ok) {
     throw new Error(`Erro ao obter alterações: HTTP ${resposta.status}`);
@@ -118,129 +150,167 @@ async function obterAlteracoes(cidadao) {
     ? Number(dados.cursor)
     : cursor;
 
-  await aplicarAlteracoes(cidadao, alteracoes, novoCursor);
+  await aplicarAlteracoes(identidade, alteracoes, novoCursor);
 
   return alteracoes.length;
 }
 
 // ======================================================
-// 4. EXECUTAR SINCRONIZAÇÃO (PUSH E PULL)
+// 5. SINCRONIZAR UMA IDENTIDADE (PUSH E PULL)
 // ======================================================
 
-async function executarSincronizacao(cidadao) {
-  if (sincronizacaoEmCurso) {
-    return {
-      tipo: 'em-curso',
-      criadas: 0,
-      reforcadas: 0,
-      recusadas: 0,
-      recebidas: 0,
-      porEnviar: 0
-    };
+async function sincronizarIdentidade(identidade, resumo) {
+  const pendentes = await lerPendentesDe(identidade);
+  pendentes.sort((a, b) => a.idLocal - b.idLocal);
+
+  for (const pendente of pendentes) {
+    await registarTentativa(pendente.idLocal);
+
+    let resposta;
+    try {
+      resposta = await enviarPendente(pendente, identidade);
+    } catch (erroRede) {
+      const err = new Error(erroRede?.message || 'Falha de rede na sincronização');
+      err.porEnviar = (await lerPendentesDe(identidade)).length;
+      throw err;
+    }
+
+    if (resposta.status === 401) {
+      if (eIdentidadeConta(identidade)) {
+        // Sessão expirada: parar sem erro e sem apagar pendentes.
+        const erro = new Error('Sessão expirada');
+        erro.sessaoExpirada = true;
+        throw erro;
+      }
+      return false; // UUID anónimo inválido: comportamento anterior
+    }
+
+    if ([400, 404, 409, 410].includes(resposta.status)) {
+      const corpoErro = await resposta.json().catch(() => ({}));
+      await marcarErro(
+        pendente.idLocal,
+        corpoErro.erro || corpoErro.mensagem || `Erro HTTP ${resposta.status}`
+      );
+      resumo.recusadas++;
+      continue;
+    }
+
+    if (resposta.status >= 500) {
+      const err = new Error(`Erro temporário do servidor: HTTP ${resposta.status}`);
+      err.porEnviar = (await lerPendentesDe(identidade)).length;
+      throw err;
+    }
+
+    if (!resposta.ok) {
+      await marcarErro(
+        pendente.idLocal,
+        `Resposta inesperada: HTTP ${resposta.status}`
+      );
+      resumo.recusadas++;
+      continue;
+    }
+
+    const resultado = await resposta.json();
+    const ocorrencia =
+      resultado.ocorrencia ||
+      resultado.dados?.ocorrencia ||
+      null;
+
+    await confirmarPendente(pendente.idLocal, resultado, ocorrencia);
+
+    if (resultado.resultado === 'criada') {
+      resumo.criadas++;
+    } else if (
+      resultado.resultado === 'reforcada' ||
+      resultado.resultado === 'reforçada'
+    ) {
+      resumo.reforcadas++;
+    }
   }
 
-  if (!cidadao) {
-    throw new Error('É necessário indicar o identificador do cidadão.');
+  resumo.recebidas += await obterAlteracoes(identidade);
+  return true;
+}
+
+// ======================================================
+// 6. EXECUTAR SINCRONIZAÇÃO (TODAS AS IDENTIDADES)
+// ======================================================
+//
+// Ordem: identidade anónima do dispositivo e, se houver sessão, a conta.
+// Pendentes de uma conta sem sessão ativa ficam na fila (não se apagam nem se
+// enviam com outra identidade) e a página é avisada para pedir nova entrada.
+
+async function contarPorEnviar() {
+  const identidades = await lerIdentidadesComPendentes();
+  let total = 0;
+  for (const identidade of identidades) {
+    total += (await lerPendentesDe(identidade)).length;
+  }
+  return total;
+}
+
+async function executarSincronizacao() {
+  const resumo = {
+    tipo: 'sincronizado',
+    criadas: 0,
+    reforcadas: 0,
+    recusadas: 0,
+    recebidas: 0,
+    porEnviar: 0,
+    sessaoExpirada: false
+  };
+
+  if (sincronizacaoEmCurso) {
+    return { ...resumo, tipo: 'em-curso' };
   }
 
   sincronizacaoEmCurso = true;
 
-  let criadas = 0;
-  let reforcadas = 0;
-  let recusadas = 0;
-  let recebidas = 0;
-
   try {
-    const pendentes = await lerPendentesDe(cidadao);
-    pendentes.sort((a, b) => a.idLocal - b.idLocal);
+    const anonimo = await obterOuCriarCidadao();
 
-    for (const pendente of pendentes) {
-      await registarTentativa(pendente.idLocal);
+    // Atualizar a última sessão conhecida (sem rede, fica a guardada).
+    const anterior = await lerSessaoGuardada();
+    let sessao = anterior;
+    try {
+      sessao = await guardarSessao(await consultarSessao());
+    } catch {
+      sessao = anterior;
+    }
 
-      let resposta;
+    const identidades = [anonimo];
+    if (sessao.autenticado) {
+      identidades.push(chaveConta(sessao));
+    }
+
+    // Pendentes de uma conta que já não tem sessão: avisar, não enviar.
+    const comPendentes = await lerIdentidadesComPendentes();
+    if (comPendentes.some((id) => eIdentidadeConta(id) && !identidades.includes(id))) {
+      resumo.sessaoExpirada = true;
+    }
+
+    for (const identidade of identidades) {
       try {
-        resposta = await enviarPendente(pendente, cidadao);
-      } catch (erroRede) {
-        const restantes = await lerPendentesDe(cidadao);
-        const err = new Error(erroRede?.message || 'Falha de rede na sincronização');
-        err.porEnviar = restantes.length;
-        throw err;
-      }
-
-      if (resposta.status === 401) {
-        const restantes = await lerPendentesDe(cidadao);
-        return {
-          tipo: 'sincronizado',
-          criadas,
-          reforcadas,
-          recusadas,
-          recebidas,
-          porEnviar: restantes.length
-        };
-      }
-
-      if ([400, 404, 409, 410].includes(resposta.status)) {
-        const corpoErro = await resposta.json().catch(() => ({}));
-        await marcarErro(
-          pendente.idLocal,
-          corpoErro.erro || corpoErro.mensagem || `Erro HTTP ${resposta.status}`
-        );
-        recusadas++;
-        continue;
-      }
-
-      if (resposta.status >= 500) {
-        const restantes = await lerPendentesDe(cidadao);
-        const err = new Error(`Erro temporário do servidor: HTTP ${resposta.status}`);
-        err.porEnviar = restantes.length;
-        throw err;
-      }
-
-      if (!resposta.ok) {
-        await marcarErro(
-          pendente.idLocal,
-          `Resposta inesperada: HTTP ${resposta.status}`
-        );
-        recusadas++;
-        continue;
-      }
-
-      const resultado = await resposta.json();
-      const ocorrencia =
-        resultado.ocorrencia ||
-        resultado.dados?.ocorrencia ||
-        null;
-
-      await confirmarPendente(pendente.idLocal, resultado, ocorrencia);
-
-      if (resultado.resultado === 'criada') {
-        criadas++;
-      } else if (
-        resultado.resultado === 'reforcada' ||
-        resultado.resultado === 'reforçada'
-      ) {
-        reforcadas++;
+        await sincronizarIdentidade(identidade, resumo);
+      } catch (erro) {
+        if (erro.sessaoExpirada) {
+          await guardarSessao({ autenticado: false });
+          resumo.sessaoExpirada = true;
+          break;
+        }
+        throw erro;
       }
     }
 
-    recebidas = await obterAlteracoes(cidadao);
-    const restantes = await lerPendentesDe(cidadao);
-
-    return {
-      tipo: 'sincronizado',
-      criadas,
-      reforcadas,
-      recusadas,
-      recebidas,
-      porEnviar: restantes.length
-    };
+    resumo.porEnviar = await contarPorEnviar();
+    return resumo;
   } finally {
     sincronizacaoEmCurso = false;
   }
 }
 
 // ======================================================
-// 5. PEDIR SINCRONIZAÇÃO (BACKGROUND SYNC + PLANO B)
+// 7. PEDIR SINCRONIZAÇÃO (BACKGROUND SYNC + PLANO B)
 // ======================================================
 
 function tempoDeEspera(falhas) {

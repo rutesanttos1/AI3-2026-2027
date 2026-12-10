@@ -15,8 +15,21 @@ info:
     sempre tomada pelo servidor.
 
     **Identificação do cidadão.** Nas operações protegidas, o cidadão identifica-se
-    pelo cabeçalho `X-Cidadao` (UUID gerado no dispositivo na primeira utilização).
-    Sem este cabeçalho, a resposta é `401`.
+    de uma de duas formas, por esta ordem:
+
+    1. sessão válida (cookie `sessao`, criado após a entrada com OAuth 2.0) → conta
+       `<fornecedor>:<id>`; o cabeçalho `X-Cidadao` é ignorado;
+    2. sem cookie de sessão → cabeçalho `X-Cidadao` (UUID gerado no dispositivo na
+       primeira utilização).
+
+    Com um cookie de sessão inválido ou expirado, ou sem cookie e sem `X-Cidadao`
+    válido, a resposta é `401`. Reforços e chaves de idempotência contam por
+    identidade: a mesma conta em dois dispositivos é um só cidadão.
+
+    **Autenticação (OAuth 2.0, Authorization Code com PKCE).** O servidor atua como
+    intermediário: troca o código pelo token do fornecedor, lê a identidade da conta
+    e cria a sua própria sessão num cookie `HttpOnly; Secure; SameSite=Lax` com um JWT
+    assinado. O token do fornecedor nunca é enviado ao cliente.
 
     **Idempotência.** Os dois `POST` aceitam o cabeçalho opcional `Idempotency-Key`
     (UUID gerado quando a pendente é criada). A chave é guardada por cidadão durante
@@ -37,6 +50,8 @@ tags:
     description: Comunicação, consulta e sincronização de ocorrências
   - name: admin
     description: Mudança de estado pelos serviços municipais (endpoint simplificado)
+  - name: autenticacao
+    description: Entrada com OAuth 2.0 (Authorization Code com PKCE) e sessão própria
 
 paths:
   /v1/categorias:
@@ -58,11 +73,11 @@ paths:
                 items:
                   $ref: '#/components/schemas/Categoria'
               example:
-                - { id: buraco, nome: Buraco, raio: 15 }
-                - { id: semaforo, nome: Semáforo, raio: 40 }
-                - { id: iluminacao, nome: Iluminação, raio: 20 }
-                - { id: sinalizacao, nome: Sinalização, raio: 20 }
-                - { id: outro, nome: Outro, raio: 10 }
+                - { id: buraco, nome: Buraco, raioMetros: 15 }
+                - { id: semaforo, nome: Semáforo, raioMetros: 40 }
+                - { id: iluminacao, nome: Iluminação, raioMetros: 20 }
+                - { id: sinalizacao, nome: Sinalização, raioMetros: 20 }
+                - { id: outro, nome: Outro, raioMetros: 10 }
 
   /v1/ocorrencias/semelhantes:
     get:
@@ -167,6 +182,7 @@ paths:
 
         Em todos os casos, `Location` aponta para a ocorrência resultante.
       security:
+        - sessao: []
         - cidadao: []
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
@@ -228,6 +244,7 @@ paths:
       operationId: reforcarOcorrencia
       summary: Reforça uma ocorrência escolhida pelo cidadão («É esta»)
       security:
+        - sessao: []
         - cidadao: []
       parameters:
         - $ref: '#/components/parameters/IdOcorrencia'
@@ -316,6 +333,7 @@ paths:
         `versao` é superior a `desde`. O `cursor` devolvido é o maior valor de
         `versao` conhecido pelo servidor e deve ser usado no pedido seguinte.
       security:
+        - sessao: []
         - cidadao: []
       parameters:
         - name: desde
@@ -372,8 +390,152 @@ paths:
         '404':
           $ref: '#/components/responses/NaoEncontrada'
 
+  /v1/auth/{fornecedor}/inicio:
+    get:
+      tags: [autenticacao]
+      operationId: iniciarEntrada
+      summary: Inicia a entrada com o fornecedor OAuth (redireciona para o fornecedor)
+      description: |
+        Gera `state` e `code_verifier` aleatórios, calcula
+        `code_challenge = BASE64URL(SHA-256(code_verifier))` e guarda `state` e
+        `code_verifier` num cookie temporário `oauth_tmp`
+        (`HttpOnly; Secure; SameSite=Lax; Path=/v1/auth; Max-Age=600`). Redireciona
+        para o endpoint de autorização com `response_type=code`, `client_id`,
+        `redirect_uri`, `scope`, `state`, `code_challenge` e
+        `code_challenge_method=S256`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Fornecedor'
+      responses:
+        '302':
+          description: Redirecionamento para o fornecedor.
+          headers:
+            Location:
+              description: URL de autorização do fornecedor com os parâmetros OAuth e PKCE.
+              schema:
+                type: string
+              example: https://github.com/login/oauth/authorize?response_type=code&client_id=...&redirect_uri=...&scope=read%3Auser&state=...&code_challenge=...&code_challenge_method=S256
+            Set-Cookie:
+              description: Cookie temporário com `state` e `code_verifier` (assinado).
+              schema:
+                type: string
+              example: oauth_tmp=...; Max-Age=600; Path=/v1/auth; HttpOnly; Secure; SameSite=Lax
+        '404':
+          $ref: '#/components/responses/FornecedorDesconhecido'
+        '503':
+          description: A autenticação não está configurada (faltam variáveis `OAUTH_*` ou `SESSAO_SEGREDO`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
+
+  /v1/auth/{fornecedor}/retorno:
+    get:
+      tags: [autenticacao]
+      operationId: concluirEntrada
+      summary: Recebe o regresso do fornecedor, troca o código e cria a sessão
+      description: |
+        Compara o `state` recebido com o do cookie temporário e apaga esse cookie em
+        qualquer caso. Se o `state` faltar ou for diferente, responde `400` e não cria
+        sessão. Caso contrário, troca o código pelo token (`POST` ao endpoint de token
+        do fornecedor, com o `code_verifier`), lê o identificador da conta e cria o
+        cookie `sessao`. Se o utilizador recusar no fornecedor (`error=access_denied`),
+        redireciona para `/?entrada=recusada`; se a troca falhar, para
+        `/?entrada=falhou`.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/Fornecedor'
+        - name: code
+          in: query
+          required: false
+          description: Código de autorização devolvido pelo fornecedor.
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: Valor de `state` enviado no início, devolvido pelo fornecedor.
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          description: Presente quando o utilizador recusa ou o fornecedor devolve um erro.
+          schema:
+            type: string
+          example: access_denied
+      responses:
+        '302':
+          description: |
+            Regresso à aplicação: `/?entrada=ok` (sessão criada), `/?entrada=recusada`
+            ou `/?entrada=falhou`.
+          headers:
+            Location:
+              description: Página da aplicação com o resultado da entrada.
+              schema:
+                type: string
+              example: /?entrada=ok
+            Set-Cookie:
+              description: Cookie de sessão (quando a entrada tem sucesso) e remoção de `oauth_tmp`.
+              schema:
+                type: string
+              example: sessao=<JWT>; Max-Age=28800; Path=/; HttpOnly; Secure; SameSite=Lax
+        '400':
+          $ref: '#/components/responses/PedidoInvalido'
+        '404':
+          $ref: '#/components/responses/FornecedorDesconhecido'
+
+  /v1/sessao:
+    get:
+      tags: [autenticacao]
+      operationId: obterSessao
+      summary: Indica se há sessão iniciada e com que conta
+      description: |
+        Uma sessão inválida ou expirada é tratada como ausente
+        (`autenticado: false`). Nunca devolve o token do fornecedor.
+      security: []
+      responses:
+        '200':
+          description: Estado da sessão.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/CacheControl'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Sessao'
+              examples:
+                autenticado:
+                  value: { autenticado: true, fornecedor: github, nome: Rute Santos }
+                anonimo:
+                  value: { autenticado: false }
+    delete:
+      tags: [autenticacao]
+      operationId: terminarSessao
+      summary: Termina a sessão (apaga o cookie de sessão)
+      description: Não altera dados no servidor; as pendentes ficam no dispositivo.
+      security: []
+      responses:
+        '204':
+          description: Sessão terminada.
+          headers:
+            Set-Cookie:
+              description: Remoção do cookie `sessao`.
+              schema:
+                type: string
+              example: sessao=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; Secure; SameSite=Lax
+
 components:
   securitySchemes:
+    sessao:
+      type: apiKey
+      in: cookie
+      name: sessao
+      description: |
+        Cookie de sessão `HttpOnly; Secure; SameSite=Lax` com um JWT (HS256, assinado
+        com `SESSAO_SEGREDO`) que contém a identidade `<fornecedor>:<id>` e a
+        expiração. Alternativa a `X-Cidadao`; quando presente e válido, tem
+        prioridade. Inválido ou expirado → `401`.
     cidadao:
       type: apiKey
       in: header
@@ -386,15 +548,24 @@ components:
       description: Token de administração, comparado com a variável de ambiente `ADMIN_TOKEN`.
 
   parameters:
+    Fornecedor:
+      name: fornecedor
+      in: path
+      required: true
+      description: Fornecedor OAuth configurado no servidor.
+      schema:
+        type: string
+        enum: [github]
+      example: github
     IdOcorrencia:
       name: id
       in: path
       required: true
-      description: Identificador da ocorrência atribuído pelo servidor.
+      description: Identificador da ocorrência atribuído pelo servidor (UUID).
       schema:
-        type: integer
-        minimum: 1
-      example: 87
+        type: string
+        format: uuid
+      example: 3f6c1b2e-9a4d-4e7f-8b21-5c0d7e9a1f87
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -417,7 +588,7 @@ components:
       description: Caminho da ocorrência resultante (criada ou existente).
       schema:
         type: string
-      example: /v1/ocorrencias/87
+      example: /v1/ocorrencias/3f6c1b2e-9a4d-4e7f-8b21-5c0d7e9a1f87
     IdempotentReplayed:
       description: Presente, com o valor `true`, quando a resposta é a guardada para a mesma `Idempotency-Key`.
       schema:
@@ -443,7 +614,9 @@ components:
           example:
             erro: A descrição deve ter entre 10 e 500 caracteres.
     NaoAutenticado:
-      description: Falta o cabeçalho `X-Cidadao` ou não é um UUID.
+      description: |
+        Cookie de sessão inválido ou expirado, ou, sem cookie de sessão, falta o
+        cabeçalho `X-Cidadao` ou não é um UUID.
       headers:
         Cache-Control:
           $ref: '#/components/headers/CacheControl'
@@ -453,6 +626,17 @@ components:
             $ref: '#/components/schemas/Erro'
           example:
             erro: Cidadão não identificado (cabeçalho X-Cidadao em falta).
+    FornecedorDesconhecido:
+      description: O fornecedor indicado não está configurado.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/CacheControl'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Erro'
+          example:
+            erro: Fornecedor desconhecido.
     Proibido:
       description: Falta o cabeçalho `X-Admin-Token` ou o valor não é o esperado.
       headers:
@@ -512,6 +696,21 @@ components:
             erro: Serviço temporariamente indisponível.
 
   schemas:
+    Sessao:
+      type: object
+      required: [autenticado]
+      properties:
+        autenticado:
+          type: boolean
+        fornecedor:
+          type: string
+          description: Presente só quando `autenticado` é `true`.
+          example: github
+        nome:
+          type: string
+          description: Nome público da conta; presente só quando `autenticado` é `true`.
+          example: Rute Santos
+
     IdCategoria:
       type: string
       enum: [buraco, semaforo, iluminacao, sinalizacao, outro]
@@ -524,14 +723,14 @@ components:
 
     Categoria:
       type: object
-      required: [id, nome, raio]
+      required: [id, nome, raioMetros]
       properties:
         id:
           $ref: '#/components/schemas/IdCategoria'
         nome:
           type: string
           example: Buraco
-        raio:
+        raioMetros:
           type: integer
           minimum: 1
           description: Raio de deteção de duplicados, em metros.
@@ -574,9 +773,10 @@ components:
         - versao
       properties:
         id:
-          type: integer
-          minimum: 1
-          example: 87
+          type: string
+          format: uuid
+          description: Identificador atribuído pelo servidor.
+          example: 3f6c1b2e-9a4d-4e7f-8b21-5c0d7e9a1f87
         categoria:
           $ref: '#/components/schemas/IdCategoria'
         descricao:
@@ -641,9 +841,9 @@ components:
           description: Ids das candidatas que o cidadão recusou («É outra»); o servidor não funde nelas.
           uniqueItems: true
           items:
-            type: integer
-            minimum: 1
-          example: [87]
+            type: string
+            format: uuid
+          example: [3f6c1b2e-9a4d-4e7f-8b21-5c0d7e9a1f87]
 
     NovoReforco:
       type: object
@@ -712,7 +912,7 @@ components:
       value:
         resultado: criada
         ocorrencia:
-          id: 112
+          id: b2e7c4a1-6d3f-4a8e-9c15-0f2a7d6b3112
           categoria: buraco
           descricao: Buraco largo na faixa da direita, junto à passadeira.
           localizacao: { lat: 40.281, lng: -7.504, precisao: 12 }
@@ -727,7 +927,7 @@ components:
       value:
         resultado: reforcada
         ocorrencia:
-          id: 87
+          id: 3f6c1b2e-9a4d-4e7f-8b21-5c0d7e9a1f87
           categoria: buraco
           descricao: Buraco junto à passadeira.
           localizacao: { lat: 40.28105, lng: -7.50405, precisao: 8 }
@@ -742,7 +942,7 @@ components:
       value:
         resultado: ja-comunicada
         ocorrencia:
-          id: 87
+          id: 3f6c1b2e-9a4d-4e7f-8b21-5c0d7e9a1f87
           categoria: buraco
           descricao: Buraco junto à passadeira.
           localizacao: { lat: 40.28105, lng: -7.50405, precisao: 8 }

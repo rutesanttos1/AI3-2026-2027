@@ -334,3 +334,66 @@ textarea:focus-visible {
 .item-comunicacao:not([data-resolvida="true"]) {
   border-left: 4px solid var(--cor-principal);
 }
+/* ======================================================
+   SESSÃO (ETAPA 4.6)
+   ====================================================== */
+
+.sessao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.sessao p {
+  margin: 0;
+}
+
+.sessao a,
+.aviso-sessao a {
+  display: inline-block;
+  padding: 0.5rem 0.9rem;
+  border-radius: 6px;
+  background: var(--cor-fundo);
+  color: var(--cor-principal-escura);
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.sessao button {
+  width: auto;
+  background: var(--cor-fundo);
+  color: var(--cor-principal-escura);
+  border: 2px solid var(--cor-fundo);
+}
+
+.sessao a:focus-visible,
+.sessao button:focus-visible,
+.aviso-sessao a:focus-visible {
+  outline: 3px solid #000;
+  outline-offset: 2px;
+}
+
+.aviso-sessao {
+  margin: 0.75rem 1rem 0;
+  padding: 0.75rem 1rem;
+  border: 2px solid var(--cor-erro);
+  border-left-width: 6px;
+  border-radius: 6px;
+  background: var(--cor-suave);
+  color: var(--cor-texto);
+}
+
+.aviso-sessao::before {
+  content: "⚠ ";
+}
+
+.aviso-sessao a {
+  background: var(--cor-principal);
+  color: #fff;
+}
+
+.mensagem-entrada:empty {
+  display: none;
+}
