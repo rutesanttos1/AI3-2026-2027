@@ -145,7 +145,7 @@ async function obterProximaVersao() {
   const doc = await Contador.findOneAndUpdate(
     { _id: 'versao_ocorrencias' },
     { $inc: { valor: 1 } },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }  // devolve o contador já incrementado
   );
   return doc.valor;
 }
@@ -303,7 +303,7 @@ async function gravarFotografia(ocorrenciaId, bufferJPEG) {
   await Fotografia.findOneAndUpdate(
     { ocorrenciaId },
     { ocorrenciaId, dados: bufferJPEG, contentType: 'image/jpeg' },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }  // cria ou substitui e devolve o documento final
   );
 }
 
@@ -608,7 +608,7 @@ app.post('/v1/ocorrencias', async (req, res) => {
               ...(bufferFoto ? { temFotografia: true } : {})
             }
           },
-          { new: true }
+          { returnDocument: 'after' }  // devolve a ocorrência já atualizada (null se não alterou)
         );
 
         if (atualizada) {
@@ -825,6 +825,21 @@ app.patch('/v1/admin/ocorrencias/:id', async (req, res) => {
 
 // Ficheiros da PWA (index.html, app.js, sw.js, ...) servidos da pasta public.
 app.use(express.static(path.join(__dirname, 'public')));
+
+// Tratamento de erros (fica no fim, depois de todas as rotas).
+// Sem isto, o Express responde com uma página HTML que mostra detalhes internos do
+// servidor. Assim, todos os erros saem em JSON { erro }, como no contrato.
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  if (err.type === 'entity.parse.failed') {
+    return responderErro(res, 400, 'O corpo do pedido não é JSON válido.');  // 400: JSON mal formado (por exemplo, falta uma vírgula ou um valor)
+  }
+  if (err.type === 'entity.too.large') {
+    return responderErro(res, 400, 'O corpo do pedido é demasiado grande.');  // 400: corpo acima de 500 KB (a fotografia não pode passar de 300 KB)
+  }
+  console.error('Erro inesperado:', err);
+  return responderErro(res, 500, 'Erro interno do servidor.');  // 500: erro inesperado (por exemplo, MongoDB em baixo); os detalhes só aparecem no terminal
+});
 
 // Arranque: liga ao MongoDB (MONGODB_URI) e só depois começa a aceitar pedidos.
 async function iniciar() {

@@ -385,6 +385,12 @@ Marca cada linha com ✅ quando o passo correspondente der o resultado esperado.
    node --env-file=.env servidor.js
    ```
 2. **Deves ver:** `Servidor Reporta disponível em http://localhost:3000`. Não deve aparecer o aviso «OAuth não configurado».
+
+   **Se aparecer `Erro ao ligar ao MongoDB: connect ECONNREFUSED 127.0.0.1:27017`:** o servidor está bem, mas o MongoDB do computador está desligado. Resolve assim e volta a correr `node --env-file=.env servidor.js`:
+   - **Ligar o MongoDB (se já está instalado):** tecla Windows → escreve **Serviços** → abre → procura **MongoDB Server (MongoDB)** → botão direito → **Iniciar**. Para não ter de repetir, botão direito → *Propriedades* → *Tipo de arranque*: **Automático** → *OK*.
+   - **Se não aparecer «MongoDB Server» nos Serviços, não está instalado:** vai a `https://www.mongodb.com/try/download/community`, descarrega o **MongoDB Community Server** para Windows (`.msi`) e instala com as opções por omissão, deixando marcado **Install MongoD as a Service**. Instala também o **mongosh** (`https://www.mongodb.com/try/download/shell`), que é usado nos testes. Depois de instalar, o serviço arranca sozinho.
+   - **Alternativa sem instalar nada (MongoDB Atlas):** em `https://www.mongodb.com/cloud/atlas/register` cria uma conta e um cluster gratuito (M0); em *Database Access* cria um utilizador com palavra-passe; em *Network Access* → *Add IP Address* → *Allow access from anywhere*; em *Connect* → *Drivers* copia o endereço `mongodb+srv://…`, troca `<password>` pela palavra-passe e acrescenta `/reporta` antes do `?`. Cola esse endereço em `MONGODB_URI=` no `.env`.
+   - **Confirmar que o MongoDB responde:** `mongosh --eval "db.runCommand({ ping: 1 })"` deve dar `{ ok: 1 }`.
 3. **Deixa este terminal aberto** durante todos os testes. Para parar o servidor: clica no terminal e carrega em **Ctrl+C**. Para o voltar a arrancar: seta para cima (↑) e Enter.
 
 > Sempre que este guia disser «**reinicia o servidor**»: grava o `.env`, vai ao Terminal 1, Ctrl+C, seta ↑, Enter.
@@ -933,14 +939,16 @@ Cada pergunta tem: **o comando a escrever**, **o que mostrar** e **onde está no
    J="Content-Type: application/json"
    ADMIN=$(grep '^ADMIN_TOKEN=' servidor/.env | cut -d= -f2- | tr -d '\r')
    MONGO=$(grep '^MONGODB_URI=' servidor/.env | cut -d= -f2- | tr -d '\r')
-   uuid() { node -e "console.log(crypto.randomUUID())"; }
+   uuid() { printf '%04x%04x-%04x-4%03x-%x%03x-%04x%04x%04x\n' $RANDOM $RANDOM $RANDOM $((RANDOM % 4096)) $((RANDOM % 4 + 8)) $((RANDOM % 4096)) $RANDOM $RANDOM $RANDOM; }
    sitio() { LAT="40.$((RANDOM % 800 + 100))"; LNG="-7.$((RANDOM % 800 + 100))"; echo "sítio novo: $LAT, $LNG"; }
    corpo() { echo "{\"categoria\":\"buraco\",\"descricao\":\"$1\",\"localizacao\":{\"lat\":$LAT,\"lng\":$LNG,\"precisao\":5}}"; }
    echo "pronto"
    ```
-   Deve dizer `pronto`. (`uuid` gera um identificador novo; `sitio` escolhe um local novo; `corpo` monta o JSON de uma comunicação nesse local.)
+   Deve dizer `pronto`. Para confirmar, escreve `uuid`: deve aparecer algo como `3f2a9c1e-4b7d-4e21-9a3c-0d5e6f7a8b9c`. (`uuid` gera um identificador novo, só com o Git Bash; `sitio` escolhe um local novo; `corpo` monta o JSON de uma comunicação nesse local.)
 
 > Se fechares o Terminal 2, cola o bloco do passo 2 outra vez.
+>
+> **Copia sempre o bloco inteiro de cada pergunta, incluindo a primeira linha `sitio`.** Sem ela, a localização fica vazia, o JSON fica mal formado e o servidor responde `400` «O corpo do pedido não é JSON válido.».
 
 ### 14.1 «O servidor está a funcionar?»
 ```bash
@@ -1063,8 +1071,9 @@ echo "categoria invalida:";  curl -s -i -X POST $B/v1/ocorrencias -H "$J" -H "X-
 echo "fotografia nao JPEG:"; curl -s -i -X POST $B/v1/ocorrencias -H "$J" -H "X-Cidadao: $(uuid)" -d '{"categoria":"outro","descricao":"Fotografia invalida","localizacao":{"lat":40.5,"lng":-7.5,"precisao":5},"fotografia":"data:image/png;base64,AAAA"}' | head -1
 echo "admin sem token:";     curl -s -i -X PATCH $B/v1/admin/ocorrencias/x -H "$J" -d '{"estado":"resolvida"}' | head -1
 echo "pull sem cursor:";     curl -s -i "$B/v1/ocorrencias/alteracoes" -H "X-Cidadao: $(uuid)" | head -1
+echo "JSON mal formado:";    curl -s -i -X POST $B/v1/ocorrencias -H "$J" -H "X-Cidadao: $(uuid)" -d '{"categoria":"buraco","localizacao":{"lat":,}}' | grep -i "^HTTP\|erro"
 ```
-**Mostrar:** `401`, `400`, `400`, `400`, `400`, `403`, `400`. **Código:** `servidor.js`, `obterCidadao`, `uuidValido`, `localizacaoValida`, `decodificarFotografiaJPEG`.
+**Mostrar:** `401`, `400`, `400`, `400`, `400`, `403`, `400` e, no fim, `400` com `{"erro":"O corpo do pedido não é JSON válido."}` (resposta em JSON, sem detalhes internos do servidor). **Código:** `servidor.js`, `obterCidadao`, `uuidValido`, `localizacaoValida`, `decodificarFotografiaJPEG` e o tratamento de erros no fim do ficheiro (JSON mal formado).
 
 ### 14.16 «Como simulas o servidor em baixo?» (cenário f, 503)
 1. No `.env`, muda para `SIMULAR_503=2` e grava. Reinicia o servidor (Terminal 1: Ctrl+C, ↑, Enter).
@@ -1193,7 +1202,7 @@ Esta divisão é a base da sincronização: em `sincronizacao.js`, um **4xx** ma
 | **201** | Created | Correu bem e **foi criado** um recurso novo. | Ocorrência nova (`criada`); reforço registado com «É esta». Vem com o cabeçalho `Location` a apontar para a ocorrência. | Distinguir «criei algo novo» de «só li ou juntei». |
 | **204** | No Content | Correu bem, mas não há nada para devolver. | `DELETE /v1/sessao` (sair). | Confirmar uma ação que não precisa de resposta. |
 | **302** | Found (redirecionamento) | «Vai para este endereço» (indicado no cabeçalho `Location`). | `/v1/auth/github/inicio` manda o browser para o GitHub; `/retorno` manda de volta para a página (`/?entrada=ok`, `recusada` ou `falhou`). | Fazer o browser saltar entre a aplicação e o GitHub durante a entrada. |
-| **400** | Bad Request | O pedido está mal feito. | Descrição com menos de 10 ou mais de 500 caracteres; categoria que não existe; localização inválida; fotografia que não é JPEG ou passa de 300 KB; `Idempotency-Key` que não é UUID; cursor em falta; `state` errado no retorno do GitHub. | Rejeitar dados inválidos antes de mexer na base de dados. |
+| **400** | Bad Request | O pedido está mal feito. | JSON mal formado; descrição com menos de 10 ou mais de 500 caracteres; categoria que não existe; localização inválida; fotografia que não é JPEG ou passa de 300 KB; `Idempotency-Key` que não é UUID; cursor em falta; `state` errado no retorno do GitHub. | Rejeitar dados inválidos antes de mexer na base de dados. |
 | **401** | Unauthorized | **Não sei quem és** (falta identificação ou é inválida). | Sem `X-Cidadao` nem sessão; `X-Cidadao` que não é UUID; cookie de sessão inválido ou expirado. | Obrigar a identificar o cidadão. Com sessão expirada, a página mostra «Entrar de novo». |
 | **403** | Forbidden | **Sei quem és, mas não tens permissão.** | `PATCH /v1/admin/...` sem o `X-Admin-Token` certo. | Só o município pode mudar estados. |
 | **404** | Not Found | Não existe. | Reforçar ou pedir a fotografia de uma ocorrência que não existe; fornecedor de entrada desconhecido. | Avisar que o recurso pedido não existe. |
@@ -1206,7 +1215,7 @@ Esta divisão é a base da sincronização: em `sincronizacao.js`, um **4xx** ma
 **Diferença 404 e 410:** 404 = «isto não existe»; 410 = «isto existiu, mas acabou de vez».
 
 **E o 500 e o 504?** O Reporta não os devolve de propósito:
-- **500 Internal Server Error**: erro inesperado no código do servidor (um *bug*). O enunciado pede que a recusa no GitHub **não** dê 500, e por isso redireciona.
+- **500 Internal Server Error**: erro inesperado (por exemplo, o MongoDB foi abaixo a meio de um pedido). Nesse caso, o tratamento de erros no fim de `servidor.js` responde `500` com `{ "erro": "Erro interno do servidor." }` e escreve os detalhes só no terminal do servidor, nunca na resposta. O enunciado pede que a recusa no GitHub **não** dê 500, e por isso redireciona.
 - **502 Bad Gateway / 504 Gateway Timeout**: aparecem quando há um intermediário (*proxy*, por exemplo o Nginx) à frente do servidor; 502 = o servidor respondeu mal ao intermediário; 504 = o servidor demorou demasiado a responder ao intermediário. O Reporta corre sem intermediário, por isso não acontecem. Se acontecessem, eram 5xx: a pendente ficava na fila e tentava-se de novo.
 - **Sem resposta nenhuma** (ligação cortada): é o cenário (g). O `curl` mostra `Empty reply from server` e o browser dá um erro de rede. A aplicação trata-o como um 5xx: tenta outra vez, com a mesma `Idempotency-Key`.
 
