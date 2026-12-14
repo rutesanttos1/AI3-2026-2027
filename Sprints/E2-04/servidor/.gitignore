@@ -1,0 +1,4 @@
+node_modules/
+.env
+ocorrencias.json
+fotografias/
