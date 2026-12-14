@@ -1,9 +1,22 @@
+/*
+ * Reporta — service worker
+ *   - guarda a interface na Cache API (funciona sem rede);
+ *   - nunca guarda respostas de /v1 (dados sempre do servidor ou da IndexedDB);
+ *   - corre a sincronização no evento 'sync' (Background Sync, Chrome/Edge) ou
+ *     quando a página pede por postMessage (Firefox, plano B);
+ *   - avisa as páginas abertas do resultado ('sincronizacao-concluida',
+ *     'sincronizacao-erro' e 'sessao-expirada').
+ */
 'use strict';
 
+// Reutiliza no service worker as mesmas funções da página (IndexedDB e sincronização).
 importScripts('/bd.js', '/sincronizacao.js');
 
-const CACHE_INTERFACE = 'interface-v2';
+// Mudar o nome sempre que mudam ficheiros da interface (cache-first):
+// sem isto, os browsers continuam a servir o app.js e o estilos.css antigos.
+const CACHE_INTERFACE = 'interface-v3';
 
+// Ficheiros da interface guardados na instalação (o Leaflet vem da CDN e não é guardado).
 const FICHEIROS_CACHE = [
   '/',
   '/index.html',
@@ -17,12 +30,15 @@ const FICHEIROS_CACHE = [
   '/icones/icone-512.png'
 ];
 
+// Promessa da sincronização em curso: um segundo pedido espera pela mesma.
 let sincronizacaoSwEmCurso = null;
 
 // ======================================================
 // 1. INSTALAÇÃO
 // ======================================================
 
+// Instalação: guarda os ficheiros, um a um (a falha de um não impede os outros),
+// e ativa logo a nova versão (skipWaiting).
 self.addEventListener('install', (evento) => {
   evento.waitUntil(
     caches.open(CACHE_INTERFACE)
@@ -43,6 +59,7 @@ self.addEventListener('install', (evento) => {
 // 2. ATIVAÇÃO
 // ======================================================
 
+// Ativação: apaga as caches de versões anteriores e passa a controlar as páginas abertas.
 self.addEventListener('activate', (evento) => {
   evento.waitUntil(
     caches.keys()
@@ -61,6 +78,7 @@ self.addEventListener('activate', (evento) => {
 // 3. INTERCEÇÃO DOS PEDIDOS
 // ======================================================
 
+// Interceção dos pedidos: decide o que vem da cache e o que vai sempre à rede.
 self.addEventListener('fetch', (evento) => {
   const pedido = evento.request;
   const url = new URL(pedido.url);
@@ -97,6 +115,7 @@ self.addEventListener('fetch', (evento) => {
 // 4. COORDENAÇÃO E NOTIFICAÇÃO DE SINCRONIZAÇÃO
 // ======================================================
 
+// Envia uma mensagem a todas as páginas abertas do Reporta.
 async function notificarClientes(mensagem) {
   const clientes = await self.clients.matchAll({
     type: 'window',
@@ -108,6 +127,7 @@ async function notificarClientes(mensagem) {
   }
 }
 
+// Corre executarSincronizacao() (sincronizacao.js) uma vez de cada vez.
 async function correrSincronizacaoSegura() {
   if (sincronizacaoSwEmCurso) {
     return sincronizacaoSwEmCurso;
@@ -141,6 +161,8 @@ async function correrSincronizacaoSegura() {
 // 5. EVENTOS SYNC E MESSAGE
 // ======================================================
 
+// Background Sync (Chrome/Edge): o browser dispara 'sync' quando há rede.
+// Se falhar, o erro faz o browser voltar a tentar mais tarde.
 self.addEventListener('sync', (evento) => {
   if (evento.tag === 'sincronizar-reporta') {
     evento.waitUntil(
@@ -155,6 +177,7 @@ self.addEventListener('sync', (evento) => {
   }
 });
 
+// Pedido de sincronização vindo da página (Firefox ou backoff da página).
 self.addEventListener('message', (evento) => {
   if (evento.data?.tipo === 'sincronizar') {
     evento.waitUntil(

@@ -1,3 +1,5 @@
+// Fórmula de Haversine: distância ao longo da superfície da Terra (raio 6371 km).
+// Usada em procurarSemelhantes (servidor.js) para comparar com o raio da categoria.
 // Devolve a distância, em metros, entre duas localizações { lat, lng }
 function distanciaEmMetros(a, b) {
   const R = 6371000;

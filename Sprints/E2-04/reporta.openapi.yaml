@@ -484,6 +484,12 @@ paths:
           $ref: '#/components/responses/PedidoInvalido'
         '404':
           $ref: '#/components/responses/FornecedorDesconhecido'
+        '503':
+          description: A autenticação não está configurada (faltam variáveis `OAUTH_*` ou `SESSAO_SEGREDO`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Erro'
 
   /v1/sessao:
     get:

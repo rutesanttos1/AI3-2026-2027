@@ -1,3 +1,16 @@
+/*
+ * Reporta — base de dados local (IndexedDB 'reporta-bd')
+ * Carregado pela página (<script>) e pelo service worker (importScripts), por isso
+ * as funções ficam globais e também em globalThis.ReportaBD.
+ *
+ * Lojas (object stores):
+ *   ocorrencias .. cópia local das ocorrências do cidadão (respostas e pull)
+ *   pendentes .... fila de saída: comunicações e reforços ainda por enviar
+ *                  (índice porCidadao: separa a fila anónima da fila da conta)
+ *   minhas ....... comprovativo de cada comunicação já aceite pelo servidor
+ *   meta ......... valores soltos: 'cidadao' (UUID), 'sessao' (última sessão
+ *                  conhecida), 'categorias' e 'cursor:<identidade>' (pull)
+ */
 'use strict';
 
 const NOME_BD = 'reporta-bd';
@@ -9,12 +22,14 @@ let promessaBd = null;
 // 1. ABRIR OU CRIAR A BASE DE DADOS
 // ======================================================
 
+// Abre a base de dados uma só vez e reutiliza a mesma promessa.
 function abrirBd() {
   if (promessaBd) return promessaBd;
 
   promessaBd = new Promise((resolve, reject) => {
     const pedido = indexedDB.open(NOME_BD, VERSAO_BD);
 
+    // Corre na primeira abertura (ou ao subir VERSAO_BD): cria as lojas.
     pedido.onupgradeneeded = (evento) => {
       const bd = evento.target.result;
 
@@ -56,6 +71,7 @@ function abrirBd() {
     pedido.onsuccess = () => {
       const bd = pedido.result;
 
+      // Se outra aba abrir uma versão mais recente, fecha esta ligação.
       bd.onversionchange = () => {
         bd.close();
         promessaBd = null;
@@ -77,6 +93,7 @@ function abrirBd() {
 // 2. FUNÇÕES AUXILIARES DA STORE META
 // ======================================================
 
+// Lê um valor da loja meta (null se não existir).
 async function lerMeta(chave) {
   const bd = await abrirBd();
 
@@ -93,6 +110,7 @@ async function lerMeta(chave) {
   });
 }
 
+// Grava um valor na loja meta; resolve só quando a transação termina.
 async function guardarMeta(chave, valor) {
   const bd = await abrirBd();
 
@@ -106,6 +124,7 @@ async function guardarMeta(chave, valor) {
   });
 }
 
+// UUID v4: identificador anónimo do dispositivo e Idempotency-Key das pendentes.
 function gerarChave() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
@@ -118,6 +137,7 @@ function gerarChave() {
   });
 }
 
+// UUID anónimo do dispositivo (X-Cidadao): criado uma vez e guardado em meta.
 async function obterOuCriarCidadao() {
   const existente = await lerMeta('cidadao');
   if (existente) return existente;
@@ -140,19 +160,23 @@ async function obterOuCriarCidadao() {
 
 const PREFIXO_CONTA = 'conta:';
 
+// Chave local de uma conta, por exemplo 'conta:github:Rute'.
 function chaveConta(sessao) {
   return `${PREFIXO_CONTA}${sessao.fornecedor}:${sessao.nome}`;
 }
 
+// true se a identidade é de uma conta; false se é o UUID anónimo.
 function eIdentidadeConta(identidade) {
   return typeof identidade === 'string' && identidade.startsWith(PREFIXO_CONTA);
 }
 
+// Última sessão conhecida (funciona sem rede).
 async function lerSessaoGuardada() {
   const sessao = await lerMeta('sessao');
   return sessao && sessao.autenticado ? sessao : { autenticado: false };
 }
 
+// Guarda o resultado de GET /v1/sessao em meta (só autenticado, fornecedor e nome).
 async function guardarSessao(sessao) {
   const valor = sessao && sessao.autenticado
     ? { autenticado: true, fornecedor: sessao.fornecedor, nome: sessao.nome }
@@ -171,6 +195,7 @@ async function obterIdentidadeAtual() {
   return obterOuCriarCidadao();
 }
 
+// Lista as identidades (UUID e/ou contas) que têm pendentes na fila.
 async function lerIdentidadesComPendentes() {
   const bd = await abrirBd();
 
@@ -188,6 +213,7 @@ async function lerIdentidadesComPendentes() {
   });
 }
 
+// Categorias guardadas para o formulário funcionar sem rede.
 async function guardarCategorias(categorias) {
   await guardarMeta('categorias', Array.isArray(categorias) ? categorias : []);
 }
@@ -196,12 +222,14 @@ async function lerCategorias() {
   return (await lerMeta('categorias')) || [];
 }
 
+// Cursor do pull de uma identidade (0 se ainda não houve pull).
 async function lerCursor(cidadao) {
   const valor = await lerMeta(`cursor:${cidadao}`);
   const numero = Number(valor);
   return Number.isFinite(numero) && numero >= 0 ? numero : 0;
 }
 
+// A fotografia guarda-se sempre como Blob (nunca base64 nem localStorage).
 function normalizarFotografiaBlob(foto) {
   if (!foto) return null;
   if (foto instanceof Blob) return foto;
@@ -226,6 +254,8 @@ function normalizarFotografiaBlob(foto) {
 // 3. FILA DE PENDENTES
 // ======================================================
 
+// Acrescenta uma comunicação ou reforço à fila de pendentes.
+// 'cidadao' é a identidade com que a pendente foi criada e com que será enviada.
 async function acrescentarPendente(dados, cidadao) {
   const bd = await abrirBd();
 
@@ -246,6 +276,8 @@ async function acrescentarPendente(dados, cidadao) {
   delete corpo.foto;
   delete corpo.idLocal;
 
+  // A Idempotency-Key é gerada aqui, uma única vez, e repete-se em todas as
+  // tentativas de envio desta pendente: o servidor reconhece as repetições.
   const idempotencyKey = dados.idempotencyKey || dados.chave || gerarChave();
 
   const registo = {
@@ -276,6 +308,7 @@ async function acrescentarPendente(dados, cidadao) {
   });
 }
 
+// Pendentes de uma identidade, pela ordem de criação (idLocal).
 async function lerPendentesDe(cidadao) {
   const bd = await abrirBd();
 
@@ -295,6 +328,7 @@ async function lerPendentesDe(cidadao) {
   });
 }
 
+// Soma uma tentativa e regista a hora (mostrado em 'Por enviar (n tentativas)').
 async function registarTentativa(idLocal) {
   const bd = await abrirBd();
 
@@ -317,6 +351,7 @@ async function registarTentativa(idLocal) {
   });
 }
 
+// Erro definitivo (400, 404, 409, 410): a pendente fica com a mensagem de erro.
 async function marcarErro(idLocal, mensagem) {
   const bd = await abrirBd();
 
@@ -338,6 +373,9 @@ async function marcarErro(idLocal, mensagem) {
   });
 }
 
+// Pendente aceite pelo servidor: numa só transação apaga-a de 'pendentes', grava o
+// comprovativo em 'minhas' e atualiza 'ocorrencias'. Ou as três escritas acontecem,
+// ou nenhuma (secção 4 do registo.md).
 async function confirmarPendente(idLocal, resultado, ocorrencia) {
   const bd = await abrirBd();
 
@@ -381,6 +419,8 @@ async function confirmarPendente(idLocal, resultado, ocorrencia) {
 // 4. ALTERAÇÕES E LEITURA LOCAL
 // ======================================================
 
+// Resultado do pull: grava as ocorrências alteradas e o novo cursor na mesma
+// transação, para o cursor nunca avançar sem as ocorrências gravadas.
 async function aplicarAlteracoes(cidadao, alteracoes, cursor) {
   const bd = await abrirBd();
 
@@ -411,6 +451,7 @@ async function aplicarAlteracoes(cidadao, alteracoes, cursor) {
   });
 }
 
+// Todas as ocorrências guardadas no dispositivo.
 async function lerTodasOcorrencias() {
   const bd = await abrirBd();
 
@@ -424,6 +465,7 @@ async function lerTodasOcorrencias() {
   });
 }
 
+// Todos os comprovativos da loja 'minhas'.
 async function lerMinhasComunicações() {
   const bd = await abrirBd();
 
@@ -437,6 +479,7 @@ async function lerMinhasComunicações() {
   });
 }
 
+// Agrupa as funções num objeto, acessível em globalThis.ReportaBD.
 const ReportaBD = {
   abrirBd,
   lerMeta,

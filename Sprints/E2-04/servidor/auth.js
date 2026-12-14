@@ -26,6 +26,8 @@ const jwt = require('jsonwebtoken');
 // Fornecedor escolhido pelo grupo ('github' ou 'google').
 const FORNECEDOR = 'github';
 
+// Dados de cada fornecedor: onde pedir autorização, onde trocar o código pelo
+// token, âmbito mínimo e como ler a identidade da conta com o token.
 const FORNECEDORES = {
   github: {
     urlAutorizacao: 'https://github.com/login/oauth/authorize',
@@ -59,6 +61,9 @@ const FORNECEDORES = {
   }
 };
 
+// Nomes, caminho e durações dos cookies:
+//   sessao ..... sessão própria do Reporta (JWT), em todo o site (Path=/)
+//   oauth_tmp .. state e code_verifier durante a entrada, só em /v1/auth, 10 min
 const COOKIE_SESSAO = 'sessao';
 const COOKIE_TEMPORARIO = 'oauth_tmp';
 const CAMINHO_TEMPORARIO = '/v1/auth';
@@ -66,6 +71,7 @@ const DURACAO_TEMPORARIO_S = 10 * 60;
 // Duração da sessão; pode ser encurtada só para o ensaio da sessão expirada.
 const DURACAO_SESSAO_S = Number(process.env.SESSAO_DURACAO_S) || 8 * 60 * 60;
 
+// Lê as variáveis OAUTH_* e SESSAO_SEGREDO do .env; null se faltar alguma.
 function configuracao() {
   const { OAUTH_CLIENT_ID, OAUTH_CLIENT_SECRET, OAUTH_URL_RETORNO, SESSAO_SEGREDO } = process.env;
   if (!OAUTH_CLIENT_ID || !OAUTH_CLIENT_SECRET || !OAUTH_URL_RETORNO || !SESSAO_SEGREDO) {
@@ -79,15 +85,17 @@ function configuracao() {
   };
 }
 
-// Sem cookie-parser: lê o cabeçalho Cookie à mão.
 function autenticacaoConfigurada() {
   return configuracao() !== null;
 }
 
+// As respostas de autenticação nunca podem ficar em cache.
 function semCache(res) {
   res.set('Cache-Control', 'no-store');
 }
 
+// Sem cookie-parser (dependência não permitida): lê o cabeçalho Cookie à mão
+// e devolve um objeto { nome: valor }.
 function lerCookies(req) {
   const cookies = {};
   for (const parte of (req.headers.cookie || '').split(';')) {
@@ -103,10 +111,13 @@ function lerCookies(req) {
   return cookies;
 }
 
+// Atributos comuns a todos os cookies: HttpOnly (JavaScript não os lê),
+// Secure (só HTTPS ou localhost) e SameSite=Lax (proteção contra CSRF).
 function opcoesCookie(extra) {
   return { httpOnly: true, secure: true, sameSite: 'lax', ...extra };
 }
 
+// Apaga o cookie temporário oauth_tmp (tem de ter o mesmo Path com que foi criado).
 function apagarTemporario(res) {
   res.clearCookie(COOKIE_TEMPORARIO, opcoesCookie({ path: CAMINHO_TEMPORARIO }));
 }
@@ -136,14 +147,16 @@ router.get('/auth/:fornecedor/inicio', (req, res) => {
   const fornecedor = FORNECEDORES[req.params.fornecedor];
   if (!fornecedor || req.params.fornecedor !== FORNECEDOR) {
     semCache(res);
-    return res.status(404).json({ erro: 'Fornecedor desconhecido.' });
+    return res.status(404).json({ erro: 'Fornecedor desconhecido.' });  // 404: só existe o fornecedor configurado (github)
   }
   const cfg = configuracao();
   if (!cfg) {
     semCache(res);
-    return res.status(503).json({ erro: 'A autenticação não está configurada neste servidor.' });
+    return res.status(503).json({ erro: 'A autenticação não está configurada neste servidor.' });  // 503: faltam as variáveis OAUTH_* ou SESSAO_SEGREDO no .env
   }
 
+  // state: valor aleatório contra CSRF; code_verifier: segredo do PKCE;
+  // code_challenge = BASE64URL(SHA-256(code_verifier)) é o que vai para o fornecedor.
   const state = crypto.randomBytes(32).toString('base64url');
   const codeVerifier = crypto.randomBytes(32).toString('base64url'); // 43 caracteres
   const codeChallenge = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
@@ -159,6 +172,7 @@ router.get('/auth/:fornecedor/inicio', (req, res) => {
     maxAge: DURACAO_TEMPORARIO_S * 1000
   }));
 
+  // Monta o URL do fornecedor com todos os parâmetros pedidos no enunciado.
   const url = new URL(fornecedor.urlAutorizacao);
   url.search = new URLSearchParams({
     response_type: 'code',
@@ -170,7 +184,7 @@ router.get('/auth/:fornecedor/inicio', (req, res) => {
     code_challenge_method: 'S256'
   }).toString();
 
-  res.redirect(302, url.toString());
+  res.redirect(302, url.toString());  // 302 Found: redirecionamento -> o browser vai para a página de autorização do GitHub
 });
 
 // 2. Retorno: valida o state, troca o código e cria a sessão.
@@ -178,12 +192,12 @@ router.get('/auth/:fornecedor/retorno', async (req, res) => {
   const fornecedor = FORNECEDORES[req.params.fornecedor];
   if (!fornecedor || req.params.fornecedor !== FORNECEDOR) {
     semCache(res);
-    return res.status(404).json({ erro: 'Fornecedor desconhecido.' });
+    return res.status(404).json({ erro: 'Fornecedor desconhecido.' });  // 404: só existe o fornecedor configurado (github)
   }
   const cfg = configuracao();
   if (!cfg) {
     semCache(res);
-    return res.status(503).json({ erro: 'A autenticação não está configurada neste servidor.' });
+    return res.status(503).json({ erro: 'A autenticação não está configurada neste servidor.' });  // 503: faltam as variáveis OAUTH_* ou SESSAO_SEGREDO no .env
   }
 
   // Ler e apagar o cookie temporário em qualquer caso.
@@ -192,7 +206,7 @@ router.get('/auth/:fornecedor/retorno', async (req, res) => {
 
   // Recusa do utilizador no fornecedor (ex.: ?error=access_denied): sem erro 500.
   if (req.query.error) {
-    return res.redirect(302, '/?entrada=recusada');
+    return res.redirect(302, '/?entrada=recusada');  // 302: o utilizador recusou no GitHub -> volta à aplicação com aviso, sem erro 500
   }
 
   let guardado;
@@ -201,18 +215,20 @@ router.get('/auth/:fornecedor/retorno', async (req, res) => {
   } catch {
     guardado = null;
   }
+  // O state que voltou do fornecedor tem de ser igual ao guardado no cookie.
   const stateRecebido = typeof req.query.state === 'string' ? req.query.state : '';
   if (!guardado || !stateRecebido || stateRecebido !== guardado.state) {
     semCache(res);
-    return res.status(400).json({ erro: 'O parâmetro state está em falta ou não é válido.' });
+    return res.status(400).json({ erro: 'O parâmetro state está em falta ou não é válido.' });  // 400: state em falta ou diferente do guardado (possível ataque CSRF) -> não cria sessão
   }
   if (typeof req.query.code !== 'string' || !req.query.code) {
     semCache(res);
-    return res.status(400).json({ erro: 'O código de autorização está em falta.' });
+    return res.status(400).json({ erro: 'O código de autorização está em falta.' });  // 400: o GitHub não devolveu o código de autorização
   }
 
   try {
     // Troca do código pelo token: só no servidor, com o code_verifier.
+    // O fornecedor só aceita se SHA-256(code_verifier) = code_challenge do início.
     const respostaToken = await fetch(fornecedor.urlToken, {
       method: 'POST',
       headers: {
@@ -236,16 +252,18 @@ router.get('/auth/:fornecedor/retorno', async (req, res) => {
     const conta = await fornecedor.lerIdentidade(dadosToken.access_token);
     // A partir daqui o token do fornecedor é descartado.
 
+    // JWT da sessão: só a identidade <fornecedor>:<id>, o nome e a expiração;
+    // nunca o token do fornecedor.
     const sessao = jwt.sign(
       { sub: `${req.params.fornecedor}:${conta.id}`, fornecedor: req.params.fornecedor, nome: conta.nome },
       cfg.segredo,
       { algorithm: 'HS256', expiresIn: DURACAO_SESSAO_S }
     );
     res.cookie(COOKIE_SESSAO, sessao, opcoesCookie({ path: '/', maxAge: DURACAO_SESSAO_S * 1000 }));
-    return res.redirect(302, '/?entrada=ok');
+    return res.redirect(302, '/?entrada=ok');  // 302: entrada concluída -> volta à aplicação, já com o cookie de sessão
   } catch (erro) {
     console.error('OAuth:', erro.message);
-    return res.redirect(302, '/?entrada=falhou');
+    return res.redirect(302, '/?entrada=falhou');  // 302: falhou a troca com o GitHub -> volta à aplicação com aviso, sem erro 500
   }
 });
 
@@ -254,16 +272,18 @@ router.get('/sessao', (req, res) => {
   semCache(res);
   const sessao = lerSessao(req);
   if (sessao.estado !== 'valida') {
-    return res.status(200).json({ autenticado: false });
+    return res.status(200).json({ autenticado: false });  // 200 OK: resposta normal, só que sem sessão
   }
-  res.status(200).json({ autenticado: true, fornecedor: sessao.fornecedor, nome: sessao.nome });
+  res.status(200).json({ autenticado: true, fornecedor: sessao.fornecedor, nome: sessao.nome });  // 200 OK: há sessão; devolve só o fornecedor e o nome (nunca o token)
 });
 
 // 4. Terminar a sessão. Não toca em pendentes nem no histórico local (vivem no cliente).
 router.delete('/sessao', (req, res) => {
   semCache(res);
   res.clearCookie(COOKIE_SESSAO, opcoesCookie({ path: '/' }));
-  res.status(204).end();
+  res.status(204).end();  // 204 No Content: sessão terminada, não há nada para devolver
 });
 
+// Usado em servidor.js: router (rotas), lerSessao (obterCidadao) e
+// autenticacaoConfigurada (aviso no arranque).
 module.exports = { router, lerSessao, autenticacaoConfigurada, FORNECEDOR };

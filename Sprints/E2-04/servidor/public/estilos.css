@@ -21,6 +21,11 @@
   box-sizing: border-box;
 }
 
+/* O atributo hidden tem de prevalecer sobre regras como .sessao a { display: inline-block } */
+[hidden] {
+  display: none !important;
+}
+
 /* ==================================================
    ESTRUTURA GERAL
    ================================================== */

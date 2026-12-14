@@ -1,8 +1,20 @@
+/*
+ * Reporta — lógica geral da página
+ *   1. backoff entre tentativas falhadas
+ *   2. indicador de rede (com / sem ligação)
+ *   3. pedir sincronização (Background Sync ou plano B)
+ *   3.1 sessão OAuth: entrar, sair, nome, aviso de sessão expirada (4.6)
+ *   4. lista 'As minhas comunicações'
+ *   5. gatilhos: mensagens do service worker, rede, visibilidade, foco e intervalo
+ * O formulário está em formulario.js; a IndexedDB em bd.js; o envio em sincronizacao.js.
+ */
 'use strict';
 
+// Fornecedor OAuth usado nos botões 'Entrar com GitHub' (tem de ser o de auth.js).
 const FORNECEDOR_OAUTH = 'github';
 const NOME_FORNECEDOR = 'GitHub';
 
+// Registo do service worker, n.º de falhas seguidas e temporizador da próxima tentativa.
 let registoSW = null;
 let falhasSincronizacao = 0;
 let temporizadorBackoff = null;
@@ -11,6 +23,7 @@ let temporizadorBackoff = null;
 // 1. TEMPO DE ESPERA ENTRE TENTATIVAS (BACKOFF + JITTER)
 // ======================================================
 
+// Versão usada na página: 1, 2, 4, 8, 16, 32, 60 s, com variação de ±30 %.
 function tempoDeEspera(falhas) {
   const segundos = [1, 2, 4, 8, 16, 32, 60];
 
@@ -25,6 +38,7 @@ function tempoDeEspera(falhas) {
   return Math.round(base * variacao * 1000);
 }
 
+// Cancela a próxima tentativa agendada.
 function limparBackoff() {
   if (temporizadorBackoff) {
     clearTimeout(temporizadorBackoff);
@@ -36,6 +50,7 @@ function limparBackoff() {
 // 2. ESTADO DA REDE
 // ======================================================
 
+// Mostra 'Com ligação' / 'Sem ligação' (o CSS acrescenta [ONLINE] / [OFFLINE]).
 function mostrarEstadoRede() {
   const elemento = document.getElementById('estado-rede');
   if (!elemento) return;
@@ -49,14 +64,24 @@ function mostrarEstadoRede() {
 // 3. PEDIR SINCRONIZAÇÃO (BACKGROUND SYNC + PLANO B)
 // ======================================================
 
+// Corre a sincronização num único contexto: no service worker, se já controla a
+// página (o resultado chega pelas mensagens 'sincronizacao-*'); só sem service
+// worker a página sincroniza ela própria. Assim a mesma fila nunca é drenada em
+// dois contextos ao mesmo tempo (no Firefox acontecia, por não haver reg.sync).
 async function agendarPlanoB() {
   limparBackoff();
 
-  if (typeof executarSincronizacao !== 'function') {
+  if (!navigator.onLine) {
     return false;
   }
 
-  if (!navigator.onLine) {
+  const controlador = navigator.serviceWorker?.controller;
+  if (controlador) {
+    controlador.postMessage({ tipo: 'sincronizar' });
+    return true;
+  }
+
+  if (typeof executarSincronizacao !== 'function') {
     return false;
   }
 
@@ -89,6 +114,9 @@ async function agendarPlanoB() {
   }
 }
 
+// Pede uma sincronização:
+//   - Chrome/Edge: regista o 'sync' e o service worker trata dele;
+//   - Firefox (sem Background Sync): plano B, agendarPlanoB().
 async function pedirSync() {
   if (!('serviceWorker' in navigator)) {
     return agendarPlanoB();
@@ -103,10 +131,7 @@ async function pedirSync() {
       return true;
     }
 
-    if (registo.active) {
-      registo.active.postMessage({ tipo: 'sincronizar' });
-    }
-
+    // Sem Background Sync (Firefox): plano B, num único contexto.
     return agendarPlanoB();
   } catch (erro) {
     console.warn('[app] Background Sync indisponível, a usar plano B:', erro);
@@ -118,6 +143,7 @@ async function pedirSync() {
 // 3.1 SESSÃO (ETAPA 4.6)
 // ======================================================
 
+// Mensagem por baixo do topo (entrada cancelada, falhada ou sessão terminada).
 function mostrarMensagemEntrada(texto) {
   const elemento = document.getElementById('mensagem-entrada');
   if (elemento) elemento.textContent = texto || '';
@@ -160,6 +186,7 @@ async function atualizarSessao() {
   await mostrarSessao();
 }
 
+// 'Sair': apaga o cookie no servidor (DELETE /v1/sessao) e a sessão guardada.
 async function sair() {
   try {
     await fetch('/v1/sessao', { method: 'DELETE', credentials: 'same-origin' });
@@ -191,6 +218,8 @@ async function tratarRegressoEntrada() {
   }
 }
 
+// Pede ao browser que não apague a IndexedDB quando falta espaço; o resultado
+// aparece na consola e é registado no registo.md (secção 7).
 async function pedirArmazenamentoPersistente() {
   if (!navigator.storage || typeof navigator.storage.persist !== 'function') {
     console.info('[app] navigator.storage.persist() não disponível.');
@@ -209,9 +238,12 @@ async function pedirArmazenamentoPersistente() {
 // 4. AS MINHAS COMUNICAÇÕES
 // ======================================================
 
+// Texto do estado de uma comunicação já enviada: Criada / Juntada / Já tinha comunicado.
 function formatarEstadoEnviada(minha, ocorrencia) {
   const resTipo = minha.resultado || minha.resposta?.resultado || '';
-  const oc = minha.resposta?.ocorrencia || ocorrencia || {};
+  // A versão na loja 'ocorrencias' é a mais recente (atualizada pelo pull);
+  // a da resposta guardada só serve se ainda não houver outra.
+  const oc = ocorrencia?.id ? ocorrencia : (minha.resposta?.ocorrencia || {});
   const idOc = oc.id || minha.ocorrenciaId || '—';
   const totalCom = oc.comunicacoes ?? 1;
 
@@ -230,13 +262,16 @@ function formatarEstadoEnviada(minha, ocorrencia) {
   return resTipo || 'Sincronizada';
 }
 
+// Mostra 'Comunicar como nova' quando a ocorrência foi resolvida (410 ou estado).
 function podeComunicarComoNova(pendente, ocReferencia) {
   const erroTexto = String(pendente?.error || '').toLowerCase();
-  const erro410 = erroTexto.includes('410') || erroTexto.includes('resolvida');
+  const erro410 = erroTexto.includes('410') || erroTexto.includes('resolvida');  // 410 Gone = a ocorrência foi resolvida -> mostrar «Comunicar como nova»
   const ocResolvida = ocReferencia?.estado === 'resolvida';
   return erro410 || ocResolvida;
 }
 
+// Redesenha a lista 'As minhas comunicações' a partir da IndexedDB
+// (pendentes, comunicações aceites e ocorrências recebidas pelo pull).
 async function atualizarMinhasComunicacoes() {
   const lista = document.getElementById('lista-comunicacoes');
   if (!lista || typeof abrirBd !== 'function') return;
@@ -276,6 +311,7 @@ async function atualizarMinhasComunicacoes() {
     const ocorrencias = dados.ocorrencias || [];
     const registos = [];
 
+    // 1) Pendentes: 'Por enviar (n tentativas)' ou 'Erro: ...'.
     pendentes.forEach((pendente) => {
       const tentativas = pendente.attempts ?? 0;
       const palavraTentativa = tentativas === 1 ? 'tentativa' : 'tentativas';
@@ -317,6 +353,7 @@ async function atualizarMinhasComunicacoes() {
       });
     });
 
+    // 2) Comunicações aceites pelo servidor, com o estado atual da ocorrência.
     minhas.forEach((minha) => {
       const ocAtual =
         ocorrencias.find(
@@ -347,6 +384,27 @@ async function atualizarMinhasComunicacoes() {
       });
     });
 
+    // Ocorrências recebidas pelo pull sem comunicação feita neste dispositivo:
+    // foram comunicadas ou reforçadas pela mesma conta noutro dispositivo (4.6).
+    const idsComRegisto = new Set([
+      ...minhas.map((m) => m.ocorrenciaId),
+      ...pendentes.map((p) => p.ocorrenciaId)
+    ].filter(Boolean));
+
+    ocorrencias
+      .filter((o) => o?.id && !idsComRegisto.has(o.id))
+      .forEach((oc) => {
+        registos.push({
+          ordem: 0,
+          categoria: oc.categoria || 'Comunicação',
+          descricao: oc.descricao || 'Ocorrência comunicada',
+          estado: `Comunicada noutro dispositivo — n.º ${oc.id} (${oc.comunicacoes ?? 1} comunicações)`,
+          estadoServidor: oc.estado || null,
+          resolvida: oc.estado === 'resolvida',
+          dadosNova: null
+        });
+      });
+
     if (registos.length === 0) {
       const vazio = document.createElement('li');
       vazio.className = 'vazio';
@@ -355,6 +413,7 @@ async function atualizarMinhasComunicacoes() {
       return;
     }
 
+    // Mais recentes primeiro.
     registos.sort((a, b) => b.ordem - a.ordem);
 
     registos.forEach((registo) => {
@@ -385,6 +444,7 @@ async function atualizarMinhasComunicacoes() {
         const btnNova = document.createElement('button');
         btnNova.type = 'button';
         btnNova.textContent = 'Comunicar como nova';
+        // Cria uma nova pendente com os mesmos dados (ocorrência anterior já resolvida).
         btnNova.addEventListener('click', async () => {
           const cidadao = await obterIdentidadeAtual();
           await acrescentarPendente(
@@ -416,6 +476,7 @@ async function atualizarMinhasComunicacoes() {
 // 5. EVENTOS DO SERVICE WORKER, REDE E VISIBILIDADE
 // ======================================================
 
+// Regista o service worker e ouve as mensagens que ele envia.
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', async () => {
     try {
@@ -431,6 +492,10 @@ if ('serviceWorker' in navigator) {
     }
   });
 
+  // Mensagens do service worker:
+  //   sessao-expirada ......... mostra 'Entrar de novo' (pendentes ficam na fila)
+  //   sincronizacao-concluida . zera o backoff e atualiza a lista
+  //   sincronizacao-erro ...... agenda nova tentativa com backoff
   navigator.serviceWorker.addEventListener('message', async (evento) => {
     if (evento.data?.tipo === 'sessao-expirada') {
       await mostrarSessao({ expirada: true });
@@ -449,6 +514,11 @@ if ('serviceWorker' in navigator) {
     } else if (evento.data?.tipo === 'sincronizacao-erro') {
       falhasSincronizacao++;
       const espera = tempoDeEspera(falhasSincronizacao);
+      // Mesma mensagem do plano B, para a evidência do cenário (f) aparecer na Console.
+      console.warn(
+        `[app] Falha na sincronização (tentativa ${falhasSincronizacao}). Nova tentativa em ${espera} ms.`,
+        evento.data.erro
+      );
       limparBackoff();
       temporizadorBackoff = setTimeout(() => {
         agendarPlanoB();
@@ -458,17 +528,20 @@ if ('serviceWorker' in navigator) {
   });
 }
 
+// A rede voltou: atualiza o indicador e sincroniza.
 window.addEventListener('online', async () => {
   mostrarEstadoRede();
   await atualizarMinhasComunicacoes();
   await pedirSync();
 });
 
+// A rede caiu: só atualiza o indicador e a lista.
 window.addEventListener('offline', async () => {
   mostrarEstadoRede();
   await atualizarMinhasComunicacoes();
 });
 
+// O utilizador voltou à aba: atualiza e sincroniza.
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState === 'visible') {
     mostrarEstadoRede();
@@ -479,14 +552,32 @@ document.addEventListener('visibilitychange', async () => {
   }
 });
 
+// Pull ao ganhar foco e periodicamente enquanto a página está visível: com dois
+// browsers lado a lado, visibilitychange não dispara e a alteração feita no outro
+// dispositivo da mesma conta tem de chegar sem recarregar a página.
+const INTERVALO_PULL_MS = 20000;
+
+window.addEventListener('focus', () => {
+  if (navigator.onLine) pedirSync();
+});
+
+setInterval(() => {
+  if (document.visibilityState === 'visible' && navigator.onLine) {
+    pedirSync();
+  }
+}, INTERVALO_PULL_MS);
+
 window.addEventListener('reporta:pendente-adicionada', async () => {
   await atualizarMinhasComunicacoes();
 });
 
+// Evento interno disparado no fim de uma sincronização feita na página.
 document.addEventListener('reporta:sincronizado', async () => {
   await atualizarMinhasComunicacoes();
 });
 
+// Arranque da página: rede, armazenamento persistente, botão Sair, sessão
+// (ou regresso do fornecedor), lista e primeira sincronização.
 document.addEventListener('DOMContentLoaded', async () => {
   mostrarEstadoRede();
   pedirArmazenamentoPersistente();

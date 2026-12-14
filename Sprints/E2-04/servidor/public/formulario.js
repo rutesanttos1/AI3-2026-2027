@@ -1,7 +1,19 @@
+/*
+ * Reporta — formulário de comunicação
+ *   1. mensagens e raio da categoria (aviso de precisão do GPS)
+ *   2. reduzir a fotografia para JPEG <= 300 KB
+ *   3. localização GPS e mapa Leaflet (marcador arrastável)
+ *   4. procurar ocorrências semelhantes (limite de 3 s)
+ *   5. mostrar candidatas ('É esta' / 'É outra')
+ *   6. guardar a comunicação na fila de pendentes (offline-first)
+ *   7. ligar tudo no envio do formulário
+ * Nada é enviado diretamente daqui: tudo passa pela fila e pela sincronização.
+ */
 'use strict';
 
 const API_FORMULARIO = '/v1';
 
+// Raios usados se as categorias ainda não estiverem guardadas em meta (iguais ao servidor).
 const RAIOS_PADRAO = {
   buraco: 15,
   semaforo: 40,
@@ -10,6 +22,7 @@ const RAIOS_PADRAO = {
   outro: 10
 };
 
+// Estado do formulário: elementos, candidatas atuais, localização e mapa.
 let formularioReporta;
 let mensagemFormulario;
 let candidatosFormulario = [];
@@ -21,6 +34,7 @@ let marcadorLeaflet = null;
 // 1. MENSAGENS E CATEGORIAS
 // ======================================================
 
+// Mensagem de estado do formulário; 'tipo' (info/sucesso/erro) muda o estilo.
 function mostrarMensagem(texto, tipo = 'info') {
   if (!mensagemFormulario) {
     mensagemFormulario = document.getElementById('mensagem-formulario');
@@ -38,6 +52,7 @@ function mostrarMensagem(texto, tipo = 'info') {
   }
 }
 
+// Raio da categoria: primeiro o guardado em meta, senão o valor por omissão.
 async function obterRaioCategoria(categoriaId) {
   try {
     if (typeof lerCategorias === 'function') {
@@ -53,6 +68,7 @@ async function obterRaioCategoria(categoriaId) {
   return RAIOS_PADRAO[categoriaId] ?? 20;
 }
 
+// Avisa se a precisão do GPS é pior do que o raio da categoria escolhida.
 async function atualizarAvisoPrecisao() {
   const avisoEl = document.getElementById('aviso-precisao');
   const estadoLocEl = document.getElementById('estado-localizacao');
@@ -94,6 +110,8 @@ async function atualizarAvisoPrecisao() {
 // 2. REDUZIR FOTOGRAFIA PARA <= 300 KB (BLOB JPEG)
 // ======================================================
 
+// Redimensiona a fotografia (máximo 1600 px) num canvas e comprime em JPEG,
+// baixando a qualidade até ficar <= 300 KB. Recodificar remove os metadados EXIF.
 async function reduzirFotografia(ficheiro) {
   if (!ficheiro) return null;
 
@@ -146,6 +164,8 @@ async function reduzirFotografia(ficheiro) {
 // 3. LOCALIZAÇÃO GPS E MAPA LEAFLET
 // ======================================================
 
+// Mostra o mapa (só com rede) com um marcador que o cidadão pode arrastar ou
+// reposicionar com um clique para corrigir a localização.
 function atualizarMapa(loc) {
   const mapaEl = document.getElementById('mapa');
   if (!mapaEl) return;
@@ -196,6 +216,7 @@ function atualizarMapa(loc) {
   }
 }
 
+// Pede a posição ao GPS (alta precisão, até 15 s).
 async function obterLocalizacao() {
   if (!navigator.geolocation) {
     throw new Error('O navegador não suporta geolocalização.');
@@ -230,6 +251,8 @@ async function obterLocalizacao() {
 // 4. PROCURAR OCORRÊNCIAS SEMELHANTES (TIMEOUT 3 S)
 // ======================================================
 
+// GET /v1/ocorrencias/semelhantes; desiste ao fim de 3 s (AbortController) para
+// a rede lenta não bloquear a comunicação.
 async function pedirSemelhantes(categoria, localizacao) {
   const controlador = new AbortController();
   const temporizador = setTimeout(() => controlador.abort(), 3000);
@@ -272,6 +295,7 @@ async function pedirSemelhantes(categoria, localizacao) {
 // 5. MOSTRAR CANDIDATAS
 // ======================================================
 
+// Esconde e esvazia o painel de candidatas.
 function limparPainelCandidatas() {
   document.getElementById('candidatas')?.remove();
   const painel = document.getElementById('painel-candidatas');
@@ -280,6 +304,8 @@ function limparPainelCandidatas() {
   if (painel) painel.hidden = true;
 }
 
+// Mostra cada candidata (categoria, descrição, distância, comunicações e
+// fotografia) com os botões 'É esta' e 'É outra'.
 function mostrarCandidatas(candidatas, aoEscolher, aoCancelar) {
   limparPainelCandidatas();
 
@@ -353,6 +379,7 @@ function mostrarCandidatas(candidatas, aoEscolher, aoCancelar) {
     return;
   }
 
+  // Alternativa, caso o painel não exista no HTML.
   const caixa = document.createElement('section');
   caixa.id = 'candidatas';
 
@@ -396,6 +423,9 @@ function mostrarCandidatas(candidatas, aoEscolher, aoCancelar) {
 // 6. GUARDAR COMUNICAÇÃO NA FILA OFFLINE-FIRST
 // ======================================================
 
+// Guarda na fila de pendentes e pede sincronização.
+//   tipo 'reforco' ..... 'É esta': só leva o id da ocorrência
+//   tipo 'ocorrencia' .. nova, com a lista das candidatas recusadas ('É outra')
 async function guardarComunicacao(
   tipo,
   dados,
@@ -450,6 +480,7 @@ async function guardarComunicacao(
 // 7. INICIALIZAR FORMULÁRIO
 // ======================================================
 
+// Liga os eventos do formulário quando a página carrega.
 document.addEventListener('DOMContentLoaded', () => {
   formularioReporta = document.getElementById('formulario');
   if (!formularioReporta) return;
@@ -491,6 +522,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
+  // Envio: valida, obtém a identidade e a localização, reduz a fotografia, procura
+  // semelhantes (com rede) e guarda na fila.
   formularioReporta.addEventListener('submit', async (evento) => {
     evento.preventDefault();
 
@@ -540,6 +573,7 @@ document.addEventListener('DOMContentLoaded', () => {
         localizacaoAtual = null;
       };
 
+      // Sem rede: guarda logo, sem procurar semelhantes (o servidor decide depois).
       if (!navigator.onLine) {
         await guardarComunicacao('ocorrencia', dados, cidadao, fotografia);
         concluirSubmissao();
@@ -556,6 +590,8 @@ document.addEventListener('DOMContentLoaded', () => {
       if (candidatosFormulario.length > 0) {
         const recusadasAcumuladas = [];
 
+        // Resposta do cidadão a uma candidata: 'reforco' guarda um reforço; 'outra'
+        // acrescenta-a às recusadas e mostra as restantes ou guarda como nova.
         const aoDecidirCandidata = async (escolha, candidata) => {
           try {
             if (escolha === 'reforco') {
